@@ -6,7 +6,7 @@ import { calibrate, yieldTask } from './calibration.ts'
 import type { Command, Event, Reply, Training } from './protocol.ts'
 import { activateSlot, CheckpointConflict, openStorage, pack, readIndex, readSlot, saveCheckpoint } from './storage.ts'
 import type { Revisions, Slot } from './storage.ts'
-import { createXor, networkFromCsv, simulate } from './tasks.ts'
+import { createTutorialAgent, createXor, networkFromCsv, simulate } from './tasks.ts'
 
 let db: IDBDatabase | undefined
 let starter: Brain
@@ -198,7 +198,12 @@ async function handle(cmd: Command): Promise<unknown> {
   if (cmd.type === 'calibrate') { await haltTraining(); await measure(); publish(); return }
   if (cmd.type === 'tutorial') {
     await haltTraining()
-    return createSlot(expandBrain(starter, 32), 'Tutorial practice')
+    const practice = expandBrain(starter, 32)
+    if (cmd.skill === 'agent') {
+      practice.networks.agent = createTutorialAgent()
+      return createSlot(practice, 'Agent tutorial practice')
+    }
+    return createSlot(practice, 'Tutorial practice')
   }
   if (cmd.type === 'new') {
     if (!TIERS.includes(cmd.capacity) || cmd.capacity > capacity) throw new Error('Choose a supported capacity.')
@@ -252,10 +257,12 @@ async function handle(cmd: Command): Promise<unknown> {
     if (net.inputs === previous.inputs) previous.examples = net.examples.filter(sample => sample.y < previous.labels.length)
     brain.networks[skill] = previous
   }
-  if (cmd.type === 'sample') {
-    validateSample(net, cmd.sample)
-    if (net.examples.length >= MAX_SAMPLES) throw new Error('This skill already has 4,000 examples.')
-    net.examples = [...net.examples, cmd.sample]
+  if (cmd.type === 'sample' || cmd.type === 'replaceExamples') {
+    const previous = cmd.type === 'sample' ? net.examples : []
+    const examples = cmd.type === 'sample' ? [cmd.sample] : cmd.examples
+    if (previous.length + examples.length > MAX_SAMPLES) throw new Error('This skill supports up to 4,000 examples.')
+    for (const sample of examples) validateSample(net, sample)
+    net.examples = [...previous, ...examples]
   }
   if (cmd.type === 'csv' || cmd.type === 'xor') {
     await haltTraining()

@@ -248,3 +248,10 @@ dialog::backdrop { background: #14291db3; }
   .tutorial-body h2, .tutorial-step { padding-right: 43px; }
   .tutorial-exit { position: absolute; right: 10px; top: 10px; }
 }
+
+.compact-tutorial { position: relative; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 11px 10px; }
+.compact-tutorial .section-icon { display: none; }
+.compact-tutorial .tutorial-body h2, .compact-tutorial .tutorial-step { padding-right: 43px; }
+.compact-tutorial .tutorial-exit { position: absolute; top: 8px; right: 8px; }
+.route-hint { margin-top: 6px; font-size: 13px; }
+.route-hint p { margin: 4px 0 0; }

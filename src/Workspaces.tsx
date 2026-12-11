@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, PointerEvent } from 'react'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Brush, Circle, Eraser, Flag, Play, Plus, RotateCcw, Square, Triangle, Upload } from 'lucide-react'
+import { AgentTutorial } from './AgentTutorial.tsx'
 import type { Network, Prediction, Sample } from './brain.ts'
 import { winner } from './brain.ts'
 import type { Command, Result as Responses } from './protocol.ts'
 import {
-  DIRECTIONS, GRID_SIZE, MAPS, move, normalizeNumber, observe, parseCsv, PRACTICE_MAPS, rasterize, shape, startRun, takeStep,
+  demonstratedMoves, DIRECTIONS, GRID_SIZE, MAPS, move, normalizeNumber, observe, parseCsv, PRACTICE_MAPS,
+  rasterize, shape, startRun, takeStep, TUTORIAL_GRID,
 } from './tasks.ts'
 import type { Csv, Run, Sketch } from './tasks.ts'
 
@@ -235,70 +237,108 @@ export function Numeric({ net, setInput, send, report }: Shared) {
   </>
 }
 
-const ALL_MAPS = [...PRACTICE_MAPS, ...MAPS]
+const ALL_MAPS = [...PRACTICE_MAPS, ...MAPS, TUTORIAL_GRID]
 const arrows = [ArrowUp, ArrowRight, ArrowDown, ArrowLeft]
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
-export function Agent({ setInput, send, report }: Shared) {
+export function Agent({ setInput, send, report, tutorial }: Shared & {
+  tutorial?: { exiting: boolean; onExit: () => void }
+}) {
   const [map, setMap] = useState(0)
-  const grid = ALL_MAPS[map]
+  const grid = tutorial ? TUTORIAL_GRID : ALL_MAPS[map]
   const [run, setRun] = useState<Run>(() => startRun(grid))
   const [record, setRecord] = useState(true)
   const [playing, setPlaying] = useState(false)
   const [baseline, setBaseline] = useState<Run>()
+  const [trainedRun, setTrainedRun] = useState<Run>()
+  const [fitting, setFitting] = useState(false)
+  const gridElement = useRef<HTMLDivElement>(null)
   const generation = useRef(0)
   const running = useRef(false)
   const runRef = useRef(run)
   useEffect(() => () => { generation.current++ }, [])
   useEffect(() => { setInput(observe(grid, run.position)) }, [grid, run.position, setInput])
 
+  const canDrive = !playing && (!tutorial || (!!baseline && !trainedRun && !fitting && !tutorial.exiting))
+  const route = tutorial ? demonstratedMoves(grid, run.path) : []
+
   function update(next: Run) { runRef.current = next; setRun(next) }
-  function reset(nextMap = map) {
+  function reset(nextGrid = grid) {
     generation.current++
     running.current = false
     setPlaying(false)
-    update(startRun(ALL_MAPS[nextMap]))
+    update(startRun(nextGrid))
   }
   function step(action: number) {
-    if (running.current) return
+    if (running.current || !canDrive) return
     const current = runRef.current
     const next = takeStep(grid, current, action)
     if (next === current) return
     update(next)
-    if (record && move(grid, current.position, action) !== current.position) {
+    if (!tutorial && record && move(grid, current.position, action) !== current.position) {
       void send<'sample'>({ type: 'sample', skill: 'agent', sample: { x: observe(grid, current.position), y: action } })
         .catch(error => report(error.message))
     }
   }
-  async function replay() {
+  async function replay(saved?: Run) {
     reset()
     const id = generation.current
     running.current = true
     setPlaying(true)
     try {
-      const result = await send<'simulate'>({ type: 'simulate', grid })
+      const result = saved ?? await send<'simulate'>({ type: 'simulate', grid })
+      if (generation.current !== id) return
+      if (tutorial) gridElement.current?.scrollIntoView({ block: 'nearest' })
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        update(result)
+        return result
+      }
       let current = startRun(grid)
       for (const position of result.path.slice(1)) {
-        await pause(85)
+        await pause(tutorial ? 50 : 85)
         if (generation.current !== id) return
         current = { position, steps: current.steps + 1, collisions: current.collisions + Number(position === current.position),
           reached: position === grid.goal, path: [...current.path, position] }
         update(current)
       }
+      return result
     } catch (error) { report((error as Error).message) }
     finally { if (generation.current === id) { running.current = false; setPlaying(false) } }
   }
 
+  async function watchBaseline() {
+    const result = await replay()
+    if (!result) return
+    setBaseline(result)
+    reset()
+  }
+
+  async function trainRoute() {
+    if (!run.reached || !route.length || fitting) return
+    setFitting(true)
+    try {
+      await send<'replaceExamples'>({ type: 'replaceExamples', skill: 'agent', examples: route })
+      await send<'train'>({ type: 'train', skill: 'agent', batches: 160 })
+      const result = await send<'simulate'>({ type: 'simulate', grid })
+      await replay(result)
+      setTrainedRun(result)
+    } catch (error) { report((error as Error).message) }
+    finally { setFitting(false) }
+  }
+
   return <>
-    <label className="field-label">Map
+    {tutorial ? <AgentTutorial before={baseline} after={trainedRun} examples={route.length} atGoal={run.reached}
+      playing={playing} training={fitting} exiting={tutorial.exiting} onBaseline={() => void watchBaseline()}
+      onTrain={() => void trainRoute()} onReplay={result => void replay(result)} onExit={tutorial.onExit} />
+    : <label className="field-label">Map
       <select value={map} onChange={event => {
         const next = Number(event.target.value)
-        setMap(next); reset(next); setBaseline(undefined)
+        setMap(next); reset(ALL_MAPS[next]); setBaseline(undefined)
       }}>
         {ALL_MAPS.map((item, i) => <option key={item.name} value={i}>{item.name}</option>)}
       </select>
-    </label>
-    <div className="agent-grid" tabIndex={0} role="group" aria-label="Agent grid. Use arrow keys to move." onKeyDown={event => {
+    </label>}
+    <div ref={gridElement} className="agent-grid" tabIndex={0} role="group" aria-label="Agent grid. Use arrow keys to move." onKeyDown={event => {
       const key = ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft'].indexOf(event.key)
       if (key >= 0) { event.preventDefault(); step(key) }
     }}>
@@ -309,18 +349,20 @@ export function Agent({ setInput, send, report }: Shared) {
       ))}
     </div>
     <div className="form-line agent-controls">
-      <div className="samples">{arrows.map((Arrow, i) => <button aria-label={DIRECTIONS[i]} key={i} disabled={playing} onClick={() => step(i)}><Arrow size={16} /></button>)}</div>
-      <button className="icon-button" title="Reset map" aria-label="Reset map" onClick={() => reset()}><RotateCcw size={16} /></button>
+      <div className="samples">{arrows.map((Arrow, i) => <button aria-label={DIRECTIONS[i]} key={i} disabled={!canDrive} onClick={() => step(i)}><Arrow size={16} /></button>)}</div>
+      <button className="icon-button" title="Reset map" aria-label="Reset map" disabled={!!tutorial && !canDrive} onClick={() => reset()}><RotateCcw size={16} /></button>
     </div>
-    <label className="checkbox-line"><input type="checkbox" checked={record} onChange={event => setRecord(event.target.checked)} /> Record valid moves as examples</label>
-    <div className="form-line"><button className="primary" disabled={playing} onClick={() => void replay()}><Play size={14} /> Run brain</button>
-      <button className="secondary" onClick={async () => {
-        try { setBaseline(await send<'simulate'>({ type: 'simulate', grid })) }
-        catch (error) { report((error as Error).message) }
-      }}>{baseline ? 'Repin baseline' : 'Pin baseline'}</button></div>
+    {!tutorial && <>
+      <label className="checkbox-line"><input type="checkbox" checked={record} onChange={event => setRecord(event.target.checked)} /> Record valid moves as examples</label>
+      <div className="form-line"><button className="primary" disabled={playing} onClick={() => void replay()}><Play size={14} /> Run brain</button>
+        <button className="secondary" onClick={async () => {
+          try { setBaseline(await send<'simulate'>({ type: 'simulate', grid })) }
+          catch (error) { report((error as Error).message) }
+        }}>{baseline ? 'Repin baseline' : 'Pin baseline'}</button></div>
+    </>}
     <div className="run-stats" aria-live="polite">
-      <span>{run.reached ? 'Goal reached' : run.steps >= 42 ? 'Step limit reached' : 'Goal pending'} · {run.steps} steps · {run.collisions} collisions</span>
-      {baseline && <small>Pinned {baseline.reached ? 'goal reached' : 'goal missed'} · {baseline.steps} steps · {baseline.collisions} collisions</small>}
+      <span>{run.reached ? 'Goal reached' : run.steps >= 42 ? 'Step limit reached' : 'Goal pending'} · {run.steps} {run.steps === 1 ? 'step' : 'steps'} · {run.collisions} {run.collisions === 1 ? 'collision' : 'collisions'}</span>
+      {baseline && !tutorial && <small>Pinned {baseline.reached ? 'goal reached' : 'goal missed'} · {baseline.steps} steps · {baseline.collisions} collisions</small>}
     </div>
   </>
 }

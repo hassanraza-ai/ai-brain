@@ -84,6 +84,28 @@ export const PRACTICE_MAPS: Grid[] = [
   { name: 'Practice loop', start: 5, goal: 43, walls: [9, 10, 23, 25, 30, 39] },
 ]
 
+export const TUTORIAL_GRID: Grid = {
+  name: 'Tutorial route', start: 35, goal: 11, walls: [4, 10, 12, 19, 22, 25, 29, 32, 36],
+}
+
+export function createTutorialAgent() {
+  return createNetwork(AGENT_INPUTS, DIRECTIONS, 32, 97)
+}
+
+export function demonstratedMoves(grid: Grid, path: number[]): Sample[] {
+  // Use the completed route. Removing loops avoids teaching two actions for the same observation.
+  const trail: number[] = []
+  for (const position of path) {
+    const prior = trail.indexOf(position)
+    if (prior < 0) trail.push(position)
+    else trail.length = prior + 1
+  }
+  return trail.slice(0, -1).map((position, index) => {
+    const direction = DELTAS.findIndex((_, action) => move(grid, position, action) === trail[index + 1])
+    return { x: observe(grid, position), y: direction }
+  })
+}
+
 function coords(position: number) {
   return [position % GRID_SIZE, Math.floor(position / GRID_SIZE)]
 }

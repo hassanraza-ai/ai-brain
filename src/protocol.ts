@@ -8,7 +8,7 @@ export type Command =
   | { type: 'calibrate' }
   | { type: 'cancelCalibration' }
   | { type: 'new'; capacity: Tier }
-  | { type: 'tutorial' }
+  | { type: 'tutorial'; skill: 'drawing' | 'agent' }
   | { type: 'open'; id: string }
   | { type: 'import'; data: unknown; name: string }
   | { type: 'export' }
@@ -17,6 +17,7 @@ export type Command =
   | { type: 'edit'; skill: Skill; edit: Edit }
   | { type: 'undo'; skill: Skill }
   | { type: 'sample'; skill: Skill; sample: Sample }
+  | { type: 'replaceExamples'; skill: Skill; examples: Sample[] }
   | { type: 'train'; skill: Skill; batches: number; focus?: Sample }
   | { type: 'stop' }
   | { type: 'xor'; skill: 'numeric' }

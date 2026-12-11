@@ -21,6 +21,7 @@ const COPY = {
   agent: { tab: 'Agent playground', heading: 'Agent playground', instructions: 'Show the agent how to move through the grid.', icon: Route },
 }
 const cacheKey = 'ai-brain-capacity-v1'
+type TutorialSession = TutorialProgress | { step: 'agent'; originalId: string; originalSkill: Skill }
 
 function browserTier() {
   try {
@@ -61,7 +62,7 @@ function App() {
   const [connectFrom, setConnectFrom] = useState('')
   const [connectTo, setConnectTo] = useState('')
   const [weight, setWeight] = useState('')
-  const [tutorial, setTutorial] = useState<TutorialProgress>()
+  const [tutorial, setTutorial] = useState<TutorialSession>()
   const [tutorialBusy, setTutorialBusy] = useState(false)
   const destinationInput = useRef<HTMLSelectElement>(null)
   const weightInput = useRef<HTMLInputElement>(null)
@@ -119,8 +120,10 @@ function App() {
   const ready = view?.canRun && !fatal
   const selectedNode = net?.neurons.find(node => node.id === neuronId)
   const selectedEdge = net?.edges.find(link => link.id === edgeId)
-  const tutorialEdge = tutorial?.step === 'compare'
-    ? net?.edges.find(link => link.id === connectionId(tutorial.from, tutorial.to)) : undefined
+  const agentTutorial = tutorial?.step === 'agent'
+  const drawingTutorial = tutorial?.step === 'agent' ? undefined : tutorial
+  const tutorialEdge = drawingTutorial?.step === 'compare'
+    ? net?.edges.find(link => link.id === connectionId(drawingTutorial.from, drawingTutorial.to)) : undefined
   const shownInput = pinned?.input ?? input
   const currentTraining = training?.skill === skill ? training : undefined
   const running = !!training?.running
@@ -223,9 +226,10 @@ function App() {
     setTutorialBusy(true)
     setNotice('')
     try {
-      await send<'tutorial'>({ type: 'tutorial' })
-      switchSkill('drawing')
-      setTutorial({ originalId: activeId, originalSkill: skill, step: 'teach' })
+      const lesson = skill === 'agent' ? 'agent' : 'drawing'
+      await send<'tutorial'>({ type: 'tutorial', skill: lesson })
+      switchSkill(lesson)
+      setTutorial({ originalId: activeId, originalSkill: skill, step: lesson === 'agent' ? 'agent' : 'teach' })
     } catch (error) { report(message(error)) }
     finally { setTutorialBusy(false) }
   }
@@ -244,16 +248,16 @@ function App() {
   }
 
   function prepareTutorialConnection() {
-    if (!tutorial || tutorial.step === 'teach') return
-    setTutorial({ ...tutorial, step: 'rewire' })
-    setPinned({ input: tutorial.sample.x, scores: tutorial.before.scores })
-    setPrediction(tutorial.before)
+    if (!drawingTutorial || drawingTutorial.step === 'teach') return
+    setTutorial({ ...drawingTutorial, step: 'rewire' })
+    setPinned({ input: drawingTutorial.sample.x, scores: drawingTutorial.before.scores })
+    setPrediction(drawingTutorial.before)
     setLayer(0)
-    setPage(Math.floor(counts[0].findIndex(node => node.id === tutorial.from) / PAGE))
-    setNeuronId(tutorial.from)
+    setPage(Math.floor(counts[0].findIndex(node => node.id === drawingTutorial.from) / PAGE))
+    setNeuronId(drawingTutorial.from)
     setEdgeId('')
-    setConnectFrom(tutorial.from)
-    setConnectTo(tutorial.to)
+    setConnectFrom(drawingTutorial.from)
+    setConnectTo(drawingTutorial.to)
     requestAnimationFrame(() => destinationInput.current?.focus())
   }
 
@@ -366,7 +370,7 @@ function App() {
         </div>
         {view && <div className="intro-tools">
           {!tutorial && <button ref={tutorialButton} className="secondary tutorial-launch" disabled={!!fatal || running || teaching || tutorialBusy}
-            onClick={() => void startTutorial()}><BookOpen size={16} /> {tutorialBusy ? 'Preparing…' : 'Quick tutorial'}</button>}
+            onClick={() => void startTutorial()}><BookOpen size={16} /> {tutorialBusy ? 'Preparing…' : skill === 'agent' ? 'Agent tutorial' : 'Quick tutorial'}</button>}
           <div className="device-readout"><Activity size={17} /><div><strong>{view.capacity.toLocaleString()} neurons</strong><span>Device capacity per skill</span></div></div>
         </div>}
       </section>
@@ -374,14 +378,14 @@ function App() {
       <nav className="work-tabs" aria-label="Learning workspaces">
         {SKILLS.map(key => {
           const Icon = COPY[key].icon
-          return <button aria-current={skill === key ? 'page' : undefined} disabled={!ready || tutorialBusy || (!!tutorial && key !== 'drawing')} key={key} onClick={() => switchSkill(key)}>
+          return <button aria-current={skill === key ? 'page' : undefined} disabled={!ready || tutorialBusy || (!!tutorial && key !== skill)} key={key} onClick={() => switchSkill(key)}>
             <Icon size={19} /><span>{COPY[key].tab}</span>
           </button>
         })}
       </nav>
 
       {notice && <div className="notice" role="status">{notice}<button aria-label="Dismiss message" onClick={() => setNotice('')}><X size={17} /></button></div>}
-      {tutorial && net && !fatal && <Tutorial progress={tutorial} busy={teaching || tutorialBusy}
+      {drawingTutorial && net && !fatal && <Tutorial progress={drawingTutorial} busy={teaching || tutorialBusy}
         labels={net.labels} prediction={prediction} connected={!!tutorialEdge}
         edited={!!tutorialEdge && tutorialEdge.weight !== DEFAULT_CONNECTION_WEIGHT}
         onPin={prepareTutorialConnection} onWeight={suggestTutorialWeight} onExit={() => void exitTutorial()} />}
@@ -399,10 +403,11 @@ function App() {
             <div className="panel-heading"><div className="section-icon"><COPY_ICON skill={skill} /></div><div>
               <h2>{COPY[skill].heading}</h2><p>{COPY[skill].instructions}</p>
             </div></div>
-            <div className="lesson-body" key={activeId + skill}>
+            <div className="lesson-body" key={activeId + skill + (agentTutorial ? '-tutorial' : '')}>
               {skill === 'drawing' && <Drawing net={net} setInput={setInput} send={send} report={report} teach={teach} showTutorialSample={tutorial?.step === 'teach'} lockTeaching={!!tutorial && tutorial.step !== 'teach'} />}
               {skill === 'numeric' && <Numeric net={net} setInput={setInput} send={send} report={report} />}
-              {skill === 'agent' && <Agent net={net} setInput={setInput} send={send} report={report} />}
+              {skill === 'agent' && <Agent net={net} setInput={setInput} send={send} report={report}
+                tutorial={agentTutorial ? { exiting: tutorialBusy, onExit: () => void exitTutorial() } : undefined} />}
               <Scores labels={net.labels} result={prediction} pinned={pinned?.scores} />
             </div>
           </aside>
@@ -429,8 +434,8 @@ function App() {
               </div>
               <div className="network-footer">
                 <div className="form-line">
-                  <button className="secondary" onClick={() => void edit({ type: 'addNeuron' })}><Plus size={15} /> Add neuron</button>
-                  <button className="secondary" disabled={!view.undo[skill]} onClick={() => {
+                  <button className="secondary" disabled={agentTutorial} onClick={() => void edit({ type: 'addNeuron' })}><Plus size={15} /> Add neuron</button>
+                  <button className="secondary" disabled={!view.undo[skill] || agentTutorial} onClick={() => {
                     void perform({ type: 'undo', skill }); setEdgeId('')
                   }}><Undo2 size={15} /> Undo edit</button>
                 </div>
@@ -458,10 +463,10 @@ function App() {
                 {selectedNode && <div className="neuron-details">
                   <div className="form-line">
                     <span className="metric-chip">Activation {prediction?.activations[neuronId]?.toFixed(3) ?? '—'}</span>
-                    {selectedNode.layer < 2 && <button className="secondary" onClick={() => {
+                    {selectedNode.layer < 2 && !agentTutorial && <button className="secondary" onClick={() => {
                       setConnectFrom(selectedNode.id); setConnectTo('')
                     }}><Cable size={15} /> Connect from here</button>}
-                    {selectedNode.layer === 1 && <button className="quiet-button" onClick={() => {
+                    {selectedNode.layer === 1 && !agentTutorial && <button className="quiet-button" onClick={() => {
                       void edit({ type: 'removeNeuron', id: selectedNode.id }); setNeuronId(''); setEdgeId('')
                     }}>Remove neuron</button>}
                   </div>
@@ -498,15 +503,15 @@ function App() {
                     <label className="field-label">Weight
                       <input ref={weightInput} type="number" step="any" min={-PARAM_LIMIT} max={PARAM_LIMIT} value={weight} onChange={event => setWeight(event.target.value)} required />
                     </label>
-                    <button className="primary">Apply</button>
+                    <button className="primary" disabled={agentTutorial}>Apply</button>
                     <button className="secondary" type="button" disabled={!prediction || !!tutorial} onClick={compare}>{pinned ? 'Clear comparison' : 'Compare'}</button>
                   </form>
                   <div className="form-line">
-                    <button className="secondary" onClick={() => void edit({ type: 'freeze', id: selectedEdge.id })}>
+                    <button className="secondary" disabled={agentTutorial} onClick={() => void edit({ type: 'freeze', id: selectedEdge.id })}>
                       {selectedEdge.frozen ? <UnlockKeyhole size={15} /> : <LockKeyhole size={15} />}
                       {selectedEdge.frozen ? 'Unfreeze' : 'Freeze weight'}
                     </button>
-                    <button className="quiet-button" onClick={() => {
+                    <button className="quiet-button" disabled={agentTutorial} onClick={() => {
                       void edit({ type: 'removeEdge', id: selectedEdge.id }); setEdgeId('')
                     }}>Delete connection</button>
                     <span className="micro">Contribution {signed(selectedEdge.weight * (prediction?.activations[selectedEdge.from] ?? 0))}</span>
@@ -521,7 +526,8 @@ function App() {
               <h2>Training</h2><p>{sampleCount.toLocaleString()} training examples · {heldCount.toLocaleString()} held out · {net.steps.toLocaleString()} batches completed</p>
             </div></div>
             <div className="training-actions">
-              {running ? <button className="primary" onClick={() => void perform({ type: 'stop' })}><Pause size={16} /> Pause</button>
+              {running ? <button className="primary" disabled={agentTutorial} onClick={() => void perform({ type: 'stop' })}>
+                {agentTutorial ? 'Training…' : <><Pause size={16} /> Pause</>}</button>
                 : <button className="primary" disabled={!sampleCount || teaching || !!tutorial} onClick={() => void perform({
                   type: 'train', skill, batches: skill === 'numeric' ? 200 : 100,
                 })}><Play size={15} /> Train brain</button>}
