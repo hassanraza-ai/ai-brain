@@ -233,6 +233,13 @@ async function handle(cmd: Command): Promise<unknown> {
     await haltTraining()
     return createSlot(model, cmd.name.slice(0, 80) || 'Imported brain')
   }
+  if (cmd.type === 'saveCopy') {
+    const name = cmd.name.trim()
+    if (!name || name.length > 80) throw new Error('Use a name between 1 and 80 characters.')
+    await haltTraining()
+    await createSlot(structuredClone(brain), name)
+    return
+  }
   if (cmd.type === 'export') return brain
   requireRuntime()
   if (cmd.type === 'simulate') return simulate(engine('agent'), cmd.grid)

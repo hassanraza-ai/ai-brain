@@ -19,7 +19,17 @@ Select **Tutorials** on the home screen to choose a walkthrough. Each uses a 32-
 
 Click a neuron to inspect its activation or click a wire to edit, freeze, or delete it. Drag a plus handle to a destination, or tap the plus and then a highlighted neuron, to add a forward connection. Use **Overview** for a layer summary. **Guided edit** pins a prediction and selects a contributing weight. **Undo edit** restores the previous graph and weights.
 
-Drag a neuron to place it, and drag the background to pan. Use the wheel, pinch, or zoom buttons to zoom. With the canvas focused, the arrow keys pan. With a neuron focused, they move that neuron. AI Brain remembers the node positions and view in the current browser for each saved brain and workspace. **Fit graph** recenters the view. **Reset layout** restores the default arrangement.
+Drag a neuron to place it, and drag the background to pan. Use the wheel, pinch, or zoom buttons to zoom. With the canvas focused, the arrow keys pan. With a neuron focused, they move that neuron. AI Brain remembers the node positions and view in the current browser for each saved brain and workspace. The **Minimap** shows the viewport. Click or drag on it to jump to another part of the current graph page. **Fit graph** recenters the view. **Reset layout** restores the default arrangement.
+
+## Network library
+
+Open **Library** from the home screen to save a named private copy, reopen your saved networks, or open an approved public network as a local copy. Private copies stay in the current browser. Use **Export brain** in Brain settings for a transferable backup that includes your training examples.
+
+### Publishing a network
+
+1. Open the network you want to share. In **Library**, expand **Submit this network for publication**, enter a name, and download its public file. Review the exported input names, labels, and model parameters before uploading. The public file excludes training examples and local layouts.
+2. Fork this repository on GitHub and upload the downloaded `.brain.json` file under `library/` on a branch in your fork. Open a pull request against `main`. For example, with a local checkout of your fork, copy the file into `library/`, commit it, push your branch, and open the pull request.
+3. The maintainer checks the name, shared data, and model before merging. The site lists approved networks after GitHub Pages deploys. To remove a listing, open its GitHub file and propose deleting it in a pull request. Previously downloaded copies and the repository’s history may retain it.
 
 ## Local brains and capacity
 

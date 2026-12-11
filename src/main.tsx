@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Activity, ArrowUpRight, Binary, BookOpen, BrainCircuit, Cable, Check, ChevronLeft, ChevronRight, CircleHelp, Download,
-  GitBranch, LockKeyhole, Network as NetworkIcon, Pause, Play, Plus, Route, Settings2, Shapes, SlidersHorizontal,
+  GitBranch, LibraryBig, LockKeyhole, Network as NetworkIcon, Pause, Play, Plus, Route, Settings2, Shapes, SlidersHorizontal,
   Undo2, UnlockKeyhole, Upload, X,
 } from 'lucide-react'
 import { DEFAULT_CONNECTION_WEIGHT, FILE_LIMIT, PARAM_LIMIT, SKILLS, TIERS, countHidden, edgeId as connectionId, winner } from './brain.ts'
@@ -11,6 +11,7 @@ import { Graph, labelNeuron, LAYER_NAMES, PAGE } from './Graph.tsx'
 import type { Command, Event as WorkerEvent, Reply, Training, View } from './protocol.ts'
 import { Agent, Drawing, Numeric, Scores } from './Workspaces.tsx'
 import type { Send } from './Workspaces.tsx'
+import { downloadBrain, NetworkLibrary } from './NetworkLibrary.tsx'
 import { NumericTutorial } from './NumericTutorial.tsx'
 import { Tutorial } from './Tutorial.tsx'
 import type { TutorialProgress } from './Tutorial.tsx'
@@ -22,7 +23,7 @@ const COPY = {
   agent: { tab: 'Agent playground', tutorial: 'Teach the agent a route and replay it before and after training.', heading: 'Agent playground', instructions: 'Show the agent how to move through the grid.', icon: Route },
 }
 const cacheKey = 'ai-brain-capacity-v1'
-const dialogTitles = { tutorials: 'Tutorials', help: 'Using AI Brain', settings: 'Brain settings' }
+const dialogTitles = { library: 'Network library', tutorials: 'Tutorials', help: 'Using AI Brain', settings: 'Brain settings' }
 type TutorialSession = TutorialProgress | (
   { originalId: string; originalSkill: Skill } & ({ step: 'agent' } | { step: 'numeric' })
 )
@@ -73,6 +74,7 @@ function App() {
   const weightInput = useRef<HTMLInputElement>(null)
   const suggestedEdge = useRef('')
   const tutorialButton = useRef<HTMLButtonElement>(null)
+  const returnTutorialFocus = useRef(false)
   const file = useRef<HTMLInputElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const inferVersion = useRef(0)
@@ -187,6 +189,13 @@ function App() {
     if (!openDialog && dialog.current?.open) dialog.current.close()
   }, [openDialog])
 
+  useEffect(() => {
+    if (!tutorial && !tutorialBusy && returnTutorialFocus.current) {
+      returnTutorialFocus.current = false
+      tutorialButton.current?.focus()
+    }
+  }, [tutorial, tutorialBusy])
+
   function switchSkill(next: Skill) {
     if (next === skill) return
     clearSelection()
@@ -290,9 +299,9 @@ function App() {
     try {
       await send<'open'>({ type: 'open', id: tutorial.originalId })
       switchSkill(tutorial.originalSkill)
+      returnTutorialFocus.current = true
       setTutorial(undefined)
       setNotice('')
-      requestAnimationFrame(() => tutorialButton.current?.focus())
     } catch (error) { report(message(error)) }
     finally { setTutorialBusy(false) }
   }
@@ -357,12 +366,7 @@ function App() {
   async function exportBrain() {
     try {
       const brain = await send<'export'>({ type: 'export' })
-      const url = URL.createObjectURL(new Blob([JSON.stringify(brain)], { type: 'application/json' }))
-      const link = document.createElement('a')
-      link.href = url
-      link.download = 'ai-brain-' + brain.starter.replace(/[^a-zA-Z0-9.-]/g, '-') + '.brain.json'
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      downloadBrain(brain, 'ai-brain-' + brain.starter.replace(/[^a-zA-Z0-9.-]/g, '-') + '.brain.json')
     } catch (error) { report(message(error)) }
   }
 
@@ -421,10 +425,16 @@ function App() {
           <p>Teach a neural network, trace its decisions, and rewire it yourself.</p>
         </div>
         {view && <div className="intro-tools">
-          {!tutorial && <button ref={tutorialButton} className="secondary tutorial-launch" aria-haspopup="dialog"
-            disabled={!!fatal || running || teaching || tutorialBusy} onClick={() => setOpenDialog('tutorials')}>
-            <BookOpen size={16} /> {tutorialBusy ? 'Preparing…' : 'Tutorials'}
-          </button>}
+          {!tutorial && <div className="intro-actions">
+            <button ref={tutorialButton} className="secondary tutorial-launch" aria-haspopup="dialog"
+              disabled={!!fatal || running || teaching || tutorialBusy} onClick={() => setOpenDialog('tutorials')}>
+              <BookOpen size={16} /> {tutorialBusy ? 'Preparing…' : 'Tutorials'}
+            </button>
+            <button className="secondary tutorial-launch" aria-haspopup="dialog"
+              disabled={!!fatal || tutorialBusy} onClick={() => setOpenDialog('library')}>
+              <LibraryBig size={16} /> Library
+            </button>
+          </div>}
           <div className="device-readout"><Activity size={17} /><div><strong>{view.capacity.toLocaleString()} neurons</strong><span>Device capacity per skill</span></div></div>
         </div>}
       </section>
@@ -641,6 +651,15 @@ function App() {
         <p><strong>Rewire.</strong> Tap or drag a neuron’s plus handle to add a forward connection. Click a wire to change its weight or pin a prediction.</p>
         <p><strong>Save.</strong> Your browser keeps checkpoints. Export a brain file from the settings to take it to another device.</p></div>}
       {openDialog === 'settings' && prefs}
+      {openDialog === 'library' && view && <NetworkLibrary key={view.active.id} slots={view.slots} active={view.active}
+        running={running || teaching} save={async name => {
+          await send<'saveCopy'>({ type: 'saveCopy', name })
+          setOpenDialog(undefined)
+          report('Created private copy “' + name + '”.')
+        }}
+        open={async id => { await send<'open'>({ type: 'open', id }); setOpenDialog(undefined) }}
+        snapshot={() => send<'export'>({ type: 'export' })}
+        importCopy={async (data, name) => { await send<'import'>({ type: 'import', data, name }); setOpenDialog(undefined) }} />}
     </dialog>
   </>
 }

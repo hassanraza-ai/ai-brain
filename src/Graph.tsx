@@ -5,6 +5,7 @@ import { edgeId } from './brain.ts'
 import type { Edge, Network, Neuron, Prediction } from './brain.ts'
 import { screenPoint, worldPoint } from './graphLayout.ts'
 import type { Point } from './graphLayout.ts'
+import { GraphMinimap } from './GraphMinimap.tsx'
 import { useGraphNavigation } from './useGraphNavigation.ts'
 
 type GraphProps = {
@@ -272,117 +273,125 @@ export function Graph({ layoutKey, net, prediction, neuron, edge, layer, page, s
   }
 
   const fit = () => navigation.fit(positions.map(dot => dot.world))
-  return <div ref={navigation.bounds} className={'graph-surface' + (navigation.panning ? ' graph-panning' : '')}
-    style={{
-      backgroundSize: 16 * zoom + 'px ' + 16 * zoom + 'px, auto',
-      backgroundPosition: (viewport.x * size.width + 8) + 'px ' + (viewport.y * size.height + 8) + 'px, center',
-    }}
-    onPointerMove={event => {
-      if (navigation.move(event)) return
-      if (event.target !== canvas.current) return
-      const { dot, line } = target(event.clientX, event.clientY)
-      setHover(line?.id ?? (dot ? 'group' : ''))
-    }}
-    onPointerUp={event => navigation.end(event)}
-    onPointerCancel={event => navigation.end(event, true)}
-    onClickCapture={event => {
-      if (event.detail !== 0 && navigation.ignoreClick.current
-        && (event.target === canvas.current || (event.target as HTMLElement).closest('.graph-neuron'))) {
-        event.stopPropagation()
-      }
-    }}
-    onKeyDown={event => {
-      if (event.key === 'Escape' && linkFrom) { event.stopPropagation(); setLinkFrom('') }
-    }}>
-    <canvas ref={canvas} role="img" tabIndex={0}
-      aria-label="Neural network. Drag the background or use arrow keys to pan. Scroll or press plus and minus to zoom."
-      style={{ cursor: navigation.panning ? 'grabbing' : hover ? 'pointer' : 'grab' }}
-      onPointerDown={event => navigation.begin(event)}
-      onKeyDown={event => {
-        const direction = arrowOffsets[event.key]
-        if (direction) {
-          event.preventDefault()
-          navigation.pan({ x: -direction.x * 28, y: -direction.y * 28 })
-        } else if (event.key === '=' || event.key === '+' || event.key === '-') {
-          event.preventDefault()
-          navigation.zoomBy(event.key === '-' ? 1 / 1.2 : 1.2)
-        } else if (event.key === 'Home') { event.preventDefault(); fit() }
+  const minimapNodes = layer === null
+    ? groups.flatMap((group, index) => group.length ? [{ id: 'layer-' + index, x: columnX(index), y: 0.52, color: accents[index] }] : [])
+    : positions.map(dot => ({ ...dot.world, id: dot.id, color: accents[dot.node.layer] }))
+  return <div className="graph-viewport">
+    <div ref={navigation.bounds} className={'graph-surface' + (navigation.panning ? ' graph-panning' : '')}
+      style={{
+        backgroundSize: 16 * zoom + 'px ' + 16 * zoom + 'px, auto',
+        backgroundPosition: (viewport.x * size.width + 8) + 'px ' + (viewport.y * size.height + 8) + 'px, center',
       }}
-      onPointerLeave={() => setHover('')}
-      onClick={event => {
+      onPointerMove={event => {
+        if (navigation.move(event)) return
+        if (event.target !== canvas.current) return
         const { dot, line } = target(event.clientX, event.clientY)
-        if (dot?.layer !== undefined) setLayer(dot.layer)
-        else if (line) chooseEdge(line.id)
-      }} />
-    {positions.map(dot => {
-      const { node } = dot
-      const name = labelNeuron(net, node)
-      const selected = neuron === node.id || source?.id === node.id
-      const available = !!destination(node)
-      const activation = Math.abs(prediction?.activations[node.id] ?? 0)
-      const visibleName = node.layer === 1 ? node.id.slice(0, 7) : name
-      return <div key={node.id} className="graph-node" data-layer={node.layer}
-        style={{ left: dot.x, top: dot.y, '--node-color': accents[node.layer], '--node-zoom': nodeScale } as CSSProperties}>
-        <button type="button" className={'graph-neuron' + (available ? ' graph-destination' : '')}
-          aria-label={(available ? 'Connect to ' : 'Select ') + name} aria-pressed={selected}
-          title={available ? 'Connect to ' + name : name + ' (drag to move)'}
-          onPointerDown={event => {
-            if (!linkFrom) navigation.begin(event, { id: node.id, point: dot.world })
-          }}
-          onKeyDown={event => {
-            const direction = arrowOffsets[event.key]
-            if (!direction || linkFrom) return
+        setHover(line?.id ?? (dot ? 'group' : ''))
+      }}
+      onPointerUp={event => navigation.end(event)}
+      onPointerCancel={event => navigation.end(event, true)}
+      onClickCapture={event => {
+        if (event.detail !== 0 && navigation.ignoreClick.current
+          && (event.target === canvas.current || (event.target as HTMLElement).closest('.graph-neuron'))) {
+          event.stopPropagation()
+        }
+      }}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && linkFrom) { event.stopPropagation(); setLinkFrom('') }
+      }}>
+      <canvas ref={canvas} role="img" tabIndex={0}
+        aria-label="Neural network. Drag the background or use arrow keys to pan. Scroll or press plus and minus to zoom."
+        style={{ cursor: navigation.panning ? 'grabbing' : hover ? 'pointer' : 'grab' }}
+        onPointerDown={event => navigation.begin(event)}
+        onKeyDown={event => {
+          const direction = arrowOffsets[event.key]
+          if (direction) {
             event.preventDefault()
-            const point = worldPoint({ x: dot.x + 12 * direction.x, y: dot.y + 12 * direction.y }, viewport, size)
-            navigation.drop({ id: node.id, point })
-          }}
-          onClick={() => {
-            if (available) connect(source!.id, node.id)
-            else if (!linkFrom) chooseNeuron(node.id)
-            else if (node.id === linkFrom) setLinkFrom('')
-          }}>
-          <span className="graph-node-core" style={{ opacity: selected ? 1 : 0.65 + Math.min(0.35, 0.35 * activation) }} />
-          <span className="graph-node-label">{visibleName}</span>
-        </button>
-        {editable && node.layer < 2 && <button type="button" className="graph-port"
-          title={'Connect from ' + name + ' (tap or drag)'} aria-label={'Connect from ' + name}
-          aria-pressed={source?.id === node.id}
-          onPointerDown={event => {
-            if (event.button !== 0 || navigation.active()) return
-            event.currentTarget.setPointerCapture(event.pointerId)
-            dragging.current = { id: node.id, startX: event.clientX, startY: event.clientY }
-          }}
-          onPointerMove={event => {
-            const drag = dragging.current
-            if (drag?.id !== node.id || Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5) return
-            const bounds = canvas.current!.getBoundingClientRect()
-            setWire({ id: node.id, x: event.clientX - bounds.left, y: event.clientY - bounds.top })
-          }}
-          onPointerUp={event => {
-            const drag = dragging.current
-            dragging.current = null
-            setWire(undefined)
-            if (!drag) return
-            const moved = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >= 5
-            if (!moved) { setLinkFrom(linkFrom === node.id ? '' : node.id); return }
-            const bounds = canvas.current!.getBoundingClientRect()
-            const to = positions.find(point => point.node.layer > node.layer
-              && Math.abs(event.clientX - bounds.left - point.x) <= point.radius + 7
-              && Math.abs(event.clientY - bounds.top - point.y) <= point.radius + 2)
-            if (to) connect(node.id, to.id)
-          }}
-          onPointerCancel={() => { dragging.current = null; setWire(undefined) }}
-          onClick={event => { if (event.detail === 0) setLinkFrom(linkFrom === node.id ? '' : node.id) }}>
-          +
-        </button>}
+            navigation.pan({ x: -direction.x * 28, y: -direction.y * 28 })
+          } else if (event.key === '=' || event.key === '+' || event.key === '-') {
+            event.preventDefault()
+            navigation.zoomBy(event.key === '-' ? 1 / 1.2 : 1.2)
+          } else if (event.key === 'Home') { event.preventDefault(); fit() }
+        }}
+        onPointerLeave={() => setHover('')}
+        onClick={event => {
+          const { dot, line } = target(event.clientX, event.clientY)
+          if (dot?.layer !== undefined) setLayer(dot.layer)
+          else if (line) chooseEdge(line.id)
+        }} />
+      {positions.map(dot => {
+        const { node } = dot
+        const name = labelNeuron(net, node)
+        const selected = neuron === node.id || source?.id === node.id
+        const available = !!destination(node)
+        const activation = Math.abs(prediction?.activations[node.id] ?? 0)
+        const visibleName = node.layer === 1 ? node.id.slice(0, 7) : name
+        return <div key={node.id} className="graph-node" data-layer={node.layer}
+          style={{ left: dot.x, top: dot.y, '--node-color': accents[node.layer], '--node-zoom': nodeScale } as CSSProperties}>
+          <button type="button" className={'graph-neuron' + (available ? ' graph-destination' : '')}
+            aria-label={(available ? 'Connect to ' : 'Select ') + name} aria-pressed={selected}
+            title={available ? 'Connect to ' + name : name + ' (drag to move)'}
+            onPointerDown={event => {
+              if (!linkFrom) navigation.begin(event, { id: node.id, point: dot.world })
+            }}
+            onKeyDown={event => {
+              const direction = arrowOffsets[event.key]
+              if (!direction || linkFrom) return
+              event.preventDefault()
+              const point = worldPoint({ x: dot.x + 12 * direction.x, y: dot.y + 12 * direction.y }, viewport, size)
+              navigation.drop({ id: node.id, point })
+            }}
+            onClick={() => {
+              if (available) connect(source!.id, node.id)
+              else if (!linkFrom) chooseNeuron(node.id)
+              else if (node.id === linkFrom) setLinkFrom('')
+            }}>
+            <span className="graph-node-core" style={{ opacity: selected ? 1 : 0.65 + Math.min(0.35, 0.35 * activation) }} />
+            <span className="graph-node-label">{visibleName}</span>
+          </button>
+          {editable && node.layer < 2 && <button type="button" className="graph-port"
+            title={'Connect from ' + name + ' (tap or drag)'} aria-label={'Connect from ' + name}
+            aria-pressed={source?.id === node.id}
+            onPointerDown={event => {
+              if (event.button !== 0 || navigation.active()) return
+              event.currentTarget.setPointerCapture(event.pointerId)
+              dragging.current = { id: node.id, startX: event.clientX, startY: event.clientY }
+            }}
+            onPointerMove={event => {
+              const drag = dragging.current
+              if (drag?.id !== node.id || Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5) return
+              const bounds = canvas.current!.getBoundingClientRect()
+              setWire({ id: node.id, x: event.clientX - bounds.left, y: event.clientY - bounds.top })
+            }}
+            onPointerUp={event => {
+              const drag = dragging.current
+              dragging.current = null
+              setWire(undefined)
+              if (!drag) return
+              const moved = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >= 5
+              if (!moved) { setLinkFrom(linkFrom === node.id ? '' : node.id); return }
+              const bounds = canvas.current!.getBoundingClientRect()
+              const to = positions.find(point => point.node.layer > node.layer
+                && Math.abs(event.clientX - bounds.left - point.x) <= point.radius + 7
+                && Math.abs(event.clientY - bounds.top - point.y) <= point.radius + 2)
+              if (to) connect(node.id, to.id)
+            }}
+            onPointerCancel={() => { dragging.current = null; setWire(undefined) }}
+            onClick={event => { if (event.detail === 0) setLinkFrom(linkFrom === node.id ? '' : node.id) }}>
+            +
+          </button>}
+        </div>
+      })}
+    </div>
+    <div className="graph-navigation">
+      <GraphMinimap nodes={minimapNodes} viewport={viewport} jump={navigation.jump} />
+      <div className="graph-tools" aria-label="Graph view controls">
+        <button title="Reset layout" aria-label="Reset layout" onClick={navigation.reset}><RotateCcw size={14} /></button>
+        <button title="Zoom out" aria-label="Zoom out" onClick={() => navigation.zoomBy(1 / 1.2)}><Minus size={15} /></button>
+        <span className="graph-zoom-level" aria-label="Zoom level">{Math.round(zoom * 100)}%</span>
+        <button title="Zoom in" aria-label="Zoom in" onClick={() => navigation.zoomBy(1.2)}><Plus size={15} /></button>
+        <button title="Fit graph" aria-label="Fit graph" onClick={fit}><Focus size={15} /></button>
       </div>
-    })}
-    <div className="graph-tools" aria-label="Graph view controls">
-      <button title="Reset layout" aria-label="Reset layout" onClick={navigation.reset}><RotateCcw size={14} /></button>
-      <button title="Zoom out" aria-label="Zoom out" onClick={() => navigation.zoomBy(1 / 1.2)}><Minus size={15} /></button>
-      <span className="graph-zoom-level" aria-label="Zoom level">{Math.round(zoom * 100)}%</span>
-      <button title="Zoom in" aria-label="Zoom in" onClick={() => navigation.zoomBy(1.2)}><Plus size={15} /></button>
-      <button title="Fit graph" aria-label="Fit graph" onClick={fit}><Focus size={15} /></button>
     </div>
   </div>
 }

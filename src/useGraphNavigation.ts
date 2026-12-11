@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
-import { fitViewport, initialViewport, panBy, readLayout, screenPoint, worldPoint, writeLayout, zoomAt } from './graphLayout.ts'
+import { centerViewport, fitViewport, initialViewport, panBy, readLayout, screenPoint, worldPoint, writeLayout, zoomAt } from './graphLayout.ts'
 import type { Point, Size, Viewport } from './graphLayout.ts'
 
 type NodePlacement = { id: string; point: Point }
@@ -70,7 +70,6 @@ export function useGraphNavigation(key: string, size: Size) {
   useEffect(() => {
     const element = bounds.current!
     const wheel = (event: WheelEvent) => {
-      if ((event.target as HTMLElement).closest('.graph-tools')) return
       event.preventDefault()
       if (pointers.current.size || !size.width || !size.height) return
       const multiplier = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? size.height : 1
@@ -168,5 +167,6 @@ export function useGraphNavigation(key: string, size: Size) {
     begin, move, end, drop, zoomBy, reset,
     pan: (offset: Point) => saveCamera(panBy(camera.current, offset, size)),
     fit: (points: Point[]) => saveCamera(fitViewport(points)),
+    jump: (point: Point) => saveCamera(centerViewport(camera.current, point)),
   }
 }

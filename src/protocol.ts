@@ -12,6 +12,7 @@ export type Command =
   | { type: 'open'; id: string }
   | { type: 'import'; data: unknown; name: string }
   | { type: 'export' }
+  | { type: 'saveCopy'; name: string }
   | { type: 'predict'; skill: Skill; input: number[] }
   | { type: 'simulate'; grid: Grid }
   | { type: 'edit'; skill: Skill; edit: Edit }

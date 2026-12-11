@@ -22,6 +22,18 @@ export function worldPoint(point: Point, viewport: Viewport, size: Size) {
   }
 }
 
+export function viewportCenter(viewport: Viewport): Point {
+  return worldPoint({ x: 0.5, y: 0.5 }, viewport, { width: 1, height: 1 })
+}
+
+export function centerViewport(viewport: Viewport, point: Point): Viewport {
+  return {
+    ...viewport,
+    x: bound((0.5 - point.x) * viewport.zoom),
+    y: bound((0.5 - point.y) * viewport.zoom),
+  }
+}
+
 export function panBy(viewport: Viewport, offset: Point, size: Size): Viewport {
   return { ...viewport, x: bound(viewport.x + offset.x / size.width), y: bound(viewport.y + offset.y / size.height) }
 }

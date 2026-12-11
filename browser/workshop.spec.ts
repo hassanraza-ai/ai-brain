@@ -59,9 +59,8 @@ test('desktop teaches drawing, edits the real graph, undoes, and reloads checkpo
   expect(errors).toEqual([])
 })
 
-test('touch layout edits the graph, records a move, and replays the starter', async ({ browser }) => {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, baseURL:
-    process.env.AI_BRAIN_URL || 'http://localhost:4173/' })
+test('touch layout edits the graph, records a move, and replays the starter', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, baseURL })
   try {
     const page = await context.newPage()
     await open(page, 128)
@@ -377,7 +376,7 @@ test('graph handles drag a new wire and clicking it opens the inline editor', as
 test('the graph remembers dragged neurons and its viewport per workspace', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await open(page)
-  const graph = page.locator('.graph-surface')
+  const graph = page.locator('.graph-viewport')
   const canvas = graph.locator('canvas')
   const neuron = graph.getByRole('button', { name: 'Select Neuron 0', exact: true })
   await canvas.scrollIntoViewIfNeeded()
@@ -437,13 +436,12 @@ test('the graph remembers dragged neurons and its viewport per workspace', async
   await expect.poll(position).toEqual(initial)
 })
 
-test('the graph supports touch pinch and keeps the selected zoom after reload', async ({ browser }) => {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
-    baseURL: process.env.AI_BRAIN_URL || 'http://localhost:4173/' })
+test('the graph supports touch pinch and keeps the selected zoom after reload', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, baseURL })
   try {
     const page = await context.newPage()
     await open(page)
-    const graph = page.locator('.graph-surface')
+    const graph = page.locator('.graph-viewport')
     const canvas = graph.locator('canvas')
     await canvas.scrollIntoViewIfNeeded()
     const box = (await canvas.boundingBox())!
@@ -455,7 +453,103 @@ test('the graph supports touch pinch and keeps the selected zoom after reload', 
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: fingers(54) })
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     await expect(graph.getByLabel('Zoom level')).toHaveText('142%')
+    const minimap = graph.getByRole('button', { name: 'Graph minimap' })
+    const viewport = minimap.locator('.minimap-viewport')
+    const beforeTap = await viewport.getAttribute('style')
+    await minimap.tap({ position: { x: 20, y: 25 } })
+    await expect(viewport).not.toHaveAttribute('style', beforeTap!)
     await page.reload()
     await expect(graph.getByLabel('Zoom level')).toHaveText('142%')
   } finally { await context.close() }
+})
+
+
+test('the minimap tracks the viewport and jumps without changing zoom', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await open(page)
+  const graph = page.locator('.graph-viewport')
+  const minimap = graph.getByRole('button', { name: 'Graph minimap' })
+  const viewport = minimap.locator('.minimap-viewport')
+  const surface = graph.locator('.graph-surface')
+  await expect(minimap.locator('.minimap-node')).toHaveCount(19)
+  const initial = (await viewport.boundingBox())!
+  await graph.getByRole('button', { name: 'Zoom in' }).click()
+  await expect.poll(async () => (await viewport.boundingBox())!.width).toBeLessThan(initial.width)
+  const zoomed = (await viewport.boundingBox())!
+  await surface.locator('canvas').press('ArrowRight')
+  await expect.poll(async () => (await viewport.boundingBox())!.x).toBeGreaterThan(zoomed.x)
+  const node = surface.getByRole('button', { name: 'Select Pixel 1', exact: true })
+  const mapDot = minimap.locator('.minimap-node').first()
+  const destination = (await mapDot.boundingBox())!
+  await page.mouse.click(destination.x + destination.width / 2, destination.y + destination.height / 2)
+  const centerOfSelected = async () => {
+    const dot = (await node.boundingBox())!
+    const frame = (await surface.boundingBox())!
+    return Math.hypot(dot.x + dot.width / 2 - frame.x - frame.width / 2, dot.y + dot.height / 2 - frame.y - frame.height / 2)
+  }
+  await expect.poll(centerOfSelected).toBeLessThan(6)
+  await expect(graph.getByLabel('Zoom level')).toHaveText('120%')
+  await page.reload()
+  await expect.poll(centerOfSelected).toBeLessThan(6)
+  await expect(graph.getByLabel('Zoom level')).toHaveText('120%')
+
+  await minimap.scrollIntoViewIfNeeded()
+  const map = (await minimap.boundingBox())!
+  await page.mouse.move(map.x + 20, map.y + 20)
+  await page.mouse.down()
+  await page.mouse.move(map.x + map.width - 20, map.y + 20, { steps: 8 })
+  await page.mouse.up()
+  await expect.poll(centerOfSelected).toBeGreaterThan(100)
+  const dragged = (await viewport.boundingBox())!
+  await minimap.press('ArrowLeft')
+  await expect.poll(async () => (await viewport.boundingBox())!.x).toBeLessThan(dragged.x)
+})
+
+test('the library keeps named saves local and prepares a separate public snapshot', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await open(page)
+  const launcher = page.getByRole('button', { name: 'Library', exact: true })
+  const library = page.getByRole('dialog', { name: 'Network library' })
+  await page.getByRole('button', { name: 'Add neuron' }).click()
+  await expect(page.locator('.canvas-caption')).toHaveText('33 hidden')
+  await launcher.click()
+  await library.getByRole('textbox', { name: 'Name this copy' }).fill('My private experiment')
+  await library.getByRole('button', { name: 'Save private copy' }).click()
+  await expect(library).toBeHidden()
+  await expect(page.getByText('Created private copy “My private experiment”.')).toBeVisible()
+  await expect(page.locator('.canvas-caption')).toHaveText('33 hidden')
+
+  await page.reload()
+  await launcher.click()
+  const saved = library.getByRole('combobox', { name: 'Saved networks' })
+  await expect(saved.locator('option:checked')).toHaveText('My private experiment · 32 hidden')
+  const publicLibrary = library.getByRole('region', { name: 'Public library' })
+  await expect(publicLibrary.getByText('My private experiment')).toHaveCount(0)
+  await library.getByText('Submit this network for publication').click()
+  await library.getByRole('textbox', { name: 'Public name' }).fill('Shared practice example')
+  const download = page.waitForEvent('download')
+  await library.getByRole('button', { name: 'Download public file' }).click()
+  const submission = await download
+  expect(submission.suggestedFilename()).toBe('shared-practice-example.brain.json')
+  const stream = await submission.createReadStream()
+  let json = ''
+  for await (const chunk of stream) json += chunk.toString()
+  const snapshot = JSON.parse(json)
+  expect(snapshot.networks.drawing.neurons.filter((node: { layer: number }) => node.layer === 1)).toHaveLength(33)
+  expect(snapshot.networks.drawing.examples).toEqual([])
+  expect(snapshot.networks.numeric.examples).toEqual([])
+  expect(snapshot.networks.agent.examples).toEqual([])
+  expect(json).not.toContain('My private experiment')
+  await expect(library.getByRole('link', { name: 'Fork on GitHub' })).toHaveAttribute('href', /\/fork$/)
+  await expect(publicLibrary.getByText('Shared Practice Example')).toHaveCount(0)
+
+  await publicLibrary.getByRole('button', { name: 'Open a copy of Neural Workshop Starter' }).click()
+  await expect(library).toBeHidden()
+  await expect(page.locator('.canvas-caption')).toHaveText('32 hidden')
+  await expect(page.getByText(/0 training examples · 0 held out/)).toBeVisible()
+  await launcher.click()
+  await saved.selectOption({ label: 'My private experiment · 32 hidden' })
+  await expect(library).toBeHidden()
+  await expect(page.locator('.canvas-caption')).toHaveText('33 hidden')
+  await expect(page.getByText(/360 training examples/)).toBeVisible()
 })
