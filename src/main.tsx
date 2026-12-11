@@ -1,0 +1,468 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  Activity, ArrowUpRight, Binary, BookOpen, BrainCircuit, Cable, Check, ChevronLeft, ChevronRight, CircleHelp, Download,
+  GitBranch, LockKeyhole, Network as NetworkIcon, Pause, Play, Plus, Route, Settings2, Shapes, SlidersHorizontal,
+  Undo2, UnlockKeyhole, Upload, X,
+} from 'lucide-react'
+import { FILE_LIMIT, PARAM_LIMIT, SKILLS, TIERS, countHidden, winner } from './brain.ts'
+import type { Brain, Edit, Prediction, Sample, Skill, Tier } from './brain.ts'
+import { Graph, labelNeuron, LAYER_NAMES, PAGE } from './Graph.tsx'
+import type { Command, Event as WorkerEvent, Reply, Training, View } from './protocol.ts'
+import { Agent, Drawing, Numeric, Scores } from './Workspaces.tsx'
+import type { Send } from './Workspaces.tsx'
+import './style.css'
+
+const COPY = {
+  drawing: { tab: 'Drawing', heading: 'Drawing recognition', instructions: 'Draw a shape, then teach the brain what it is.', icon: Shapes },
+  numeric: { tab: 'Numeric patterns', heading: 'Numeric patterns', instructions: 'Try an XOR input or train on your own dataset.', icon: Binary },
+  agent: { tab: 'Agent playground', heading: 'Agent playground', instructions: 'Show the agent how to move through the grid.', icon: Route },
+}
+const cacheKey = 'ai-brain-capacity-v1'
+
+function browserTier() {
+  try {
+    const cached = Number(localStorage.getItem(cacheKey)) as Tier
+    return TIERS.includes(cached) ? cached : undefined
+  } catch { return undefined }
+}
+function saveTier(tier: Tier, measured: boolean) {
+  try {
+    if (measured) localStorage.setItem(cacheKey, String(tier))
+    else localStorage.removeItem(cacheKey)
+  } catch { /* The active worker still holds the measured tier. */ }
+}
+const message = (error: unknown) => error instanceof Error ? error.message : String(error)
+const signed = (value: number) => (value >= 0 ? '+' : '−') + Math.abs(value).toFixed(3)
+
+function App() {
+  const worker = useRef<Worker | null>(null)
+  const nextId = useRef(0)
+  const pending = useRef(new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>())
+  const [view, setView] = useState<View>()
+  const [skill, setSkill] = useState<Skill>('drawing')
+  const [calibration, setCalibration] = useState<Tier>()
+  const [newCapacity, setNewCapacity] = useState<Tier>(32)
+  const [fatal, setFatal] = useState('')
+  const [notice, setNotice] = useState('')
+  const [settings, setSettings] = useState(false)
+  const [help, setHelp] = useState(false)
+  const [training, setTraining] = useState<Training>()
+  const [teaching, setTeaching] = useState(false)
+  const [input, setInput] = useState<number[]>([])
+  const [prediction, setPrediction] = useState<Prediction>()
+  const [pinned, setPinned] = useState<{ input: number[]; scores: number[] }>()
+  const [layer, setLayer] = useState<number | null>(null)
+  const [page, setPage] = useState(0)
+  const [neuronId, setNeuronId] = useState('')
+  const [edgeId, setEdgeId] = useState('')
+  const [connectFrom, setConnectFrom] = useState('')
+  const [connectTo, setConnectTo] = useState('')
+  const [weight, setWeight] = useState('')
+  const file = useRef<HTMLInputElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const inspector = useRef<HTMLDivElement>(null)
+  const inferVersion = useRef(0)
+
+  const send = useCallback((cmd: Command) => new Promise<unknown>((resolve, reject) => {
+    if (!worker.current) { reject(new Error('The training worker is unavailable.')); return }
+    const id = ++nextId.current
+    pending.current.set(id, { resolve, reject })
+    worker.current.postMessage({ id, command: cmd })
+  }), []) as Send
+  const report = useCallback((text: string) => setNotice(text), [])
+  const perform = (cmd: Command) => send(cmd).catch(error => report(message(error)))
+
+  useEffect(() => {
+    const runtime = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+    worker.current = runtime
+    runtime.onerror = () => {
+      setFatal('The training worker stopped. Reload the page to reopen your last checkpoint.')
+      for (const handler of pending.current.values()) handler.reject(new Error('The training worker stopped.'))
+      pending.current.clear()
+    }
+    runtime.onmessage = ({ data }: MessageEvent<WorkerEvent | Reply>) => {
+      if ('id' in data) {
+        const handler = pending.current.get(data.id)
+        pending.current.delete(data.id)
+        if (data.error) handler?.reject(new Error(data.error))
+        else handler?.resolve(data.data)
+        return
+      }
+      if (data.event === 'view') setView(data.view)
+      if (data.event === 'training') setTraining(data.training)
+      if (data.event === 'calibrating') setCalibration(data.tier)
+      if (data.event === 'calibrated') {
+        setCalibration(undefined)
+        setNewCapacity(data.tier)
+        saveTier(data.tier, data.results.length > 0)
+      }
+      if (data.event === 'notice') report(data.message)
+    }
+    const cached = browserTier()
+    const starterUrl = new URL(import.meta.env.BASE_URL + 'models/starter.brain.json', document.baseURI).href
+    if (cached) setNewCapacity(cached)
+    void send<'init'>({ type: 'init', cached, starterUrl }).catch(error => setFatal(message(error)))
+    return () => { runtime.terminate(); worker.current = null }
+  }, [report, send])
+
+  const net = view?.brain.networks[skill]
+  const activeId = view?.active.id
+  const ready = view?.canRun && !fatal
+  const selectedNode = net?.neurons.find(node => node.id === neuronId)
+  const selectedEdge = net?.edges.find(link => link.id === edgeId)
+  const shownInput = pinned?.input ?? input
+  const currentTraining = training?.skill === skill ? training : undefined
+  const running = !!training?.running
+  const sampleCount = net?.examples.filter(example => !example.test).length ?? 0
+  const heldCount = (net?.examples.length ?? 0) - sampleCount
+  const counts = useMemo(() => net ? LAYER_NAMES.map((_, i) => net.neurons.filter(node => node.layer === i)) : [], [net])
+  const incoming = useMemo(() => net?.edges.filter(link => link.to === neuronId).map(link => ({
+    link, contribution: link.weight * (prediction?.activations[link.from] ?? 0),
+  })).sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution)) ?? [], [net, neuronId, prediction])
+  const outgoing = useMemo(() => net?.edges.filter(link => link.from === neuronId) ?? [], [net, neuronId])
+
+  function clearSelection() {
+    setLayer(null); setPage(0); setNeuronId(''); setEdgeId(''); setConnectFrom(''); setConnectTo(''); setPinned(undefined)
+  }
+
+  useEffect(() => {
+    clearSelection()
+    setTraining(undefined)
+    setPrediction(undefined)
+  }, [activeId])
+
+  useEffect(() => {
+    const version = ++inferVersion.current
+    if (!ready || !net || shownInput.length !== net.inputs.length) return
+    // Coalesce pointer movements and progress messages into one inference per paint.
+    const frame = requestAnimationFrame(() => {
+      void send<'predict'>({ type: 'predict', skill, input: shownInput }).then(result => {
+        if (inferVersion.current === version) setPrediction(result)
+      }).catch(error => { if (inferVersion.current === version) report(message(error)) })
+    })
+    return () => { cancelAnimationFrame(frame); inferVersion.current++ }
+  }, [net, ready, report, send, shownInput, skill])
+
+  useEffect(() => { setWeight(selectedEdge ? String(Number(selectedEdge.weight.toFixed(6))) : '') }, [selectedEdge?.id, selectedEdge?.weight])
+  useEffect(() => {
+    if (dialog.current && (settings || help) && !dialog.current.open) dialog.current.showModal()
+    if (dialog.current?.open && !settings && !help) dialog.current.close()
+  }, [settings, help])
+
+  function switchSkill(next: Skill) {
+    if (next === skill) return
+    clearSelection()
+    setPrediction(undefined); setInput([]); setSkill(next)
+  }
+
+  function showLayer(next: number | null) {
+    setLayer(next); setPage(0); setNeuronId(''); setEdgeId('')
+  }
+
+  function chooseNeuron(id: string) {
+    const node = net?.neurons.find(item => item.id === id)
+    if (!node) return
+    if (connectFrom && id !== connectFrom) {
+      setConnectTo(id)
+      return
+    }
+    setLayer(node.layer)
+    setPage(Math.floor(counts[node.layer].findIndex(item => item.id === id) / PAGE))
+    setNeuronId(id)
+    setEdgeId('')
+  }
+
+  function chooseEdge(id: string) {
+    const link = net?.edges.find(item => item.id === id)
+    if (!link) return
+    const to = net!.neurons.find(node => node.id === link.to)!
+    setLayer(to.layer)
+    setPage(Math.floor(counts[to.layer].findIndex(node => node.id === to.id) / PAGE))
+    setNeuronId(to.id)
+    setEdgeId(id)
+  }
+
+  function edit(change: Edit) { return perform({ type: 'edit', skill, edit: change }) }
+
+  function compare() {
+    if (pinned) { setPinned(undefined); return }
+    if (prediction) setPinned({ input: [...input], scores: [...prediction.scores] })
+  }
+
+  function guide() {
+    if (!net || !prediction) return
+    const target = 'o' + winner(prediction.scores)
+    const link = net.edges.filter(edge => edge.to === target)
+      .sort((a, b) => Math.abs(b.weight * (prediction.activations[b.from] ?? 0))
+        - Math.abs(a.weight * (prediction.activations[a.from] ?? 0)))[0]
+    if (!link) { report('Connect a neuron to the winning output to try the guided edit.'); return }
+    if (!pinned) compare()
+    chooseEdge(link.id)
+    report('The original prediction is pinned. Change the selected weight and apply it to see the difference.')
+    if (window.matchMedia('(max-width: 850px)').matches) inspector.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  async function teach(sample: Sample) {
+    if (running || teaching) { report('Pause the current training session before teaching a correction.'); return }
+    setTeaching(true)
+    try {
+      await send<'sample'>({ type: 'sample', skill, sample })
+      await send<'train'>({ type: 'train', skill, batches: 32, focus: sample })
+    } catch (error) { report(message(error)) }
+    finally { setTeaching(false) }
+  }
+
+  async function exportBrain() {
+    try {
+      const brain = await send<'export'>({ type: 'export' })
+      const url = URL.createObjectURL(new Blob([JSON.stringify(brain)], { type: 'application/json' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'ai-brain-' + brain.starter.replace(/[^a-zA-Z0-9.-]/g, '-') + '.brain.json'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (error) { report(message(error)) }
+  }
+
+  async function importBrain(source?: File) {
+    if (!source) return
+    try {
+      if (source.size > FILE_LIMIT) throw new Error('Use a brain file smaller than 24 MiB.')
+      const data: Brain = JSON.parse(await source.text())
+      await send<'import'>({ type: 'import', data, name: source.name.replace(/\.brain\.json$/i, '') })
+      setSettings(false)
+    } catch (error) { report(message(error)) }
+  }
+
+  const prefs = <>
+    <label className="field-label">Saved brains
+      <select value={view?.active.id ?? ''} onChange={event => {
+        void perform({ type: 'open', id: event.target.value }); setSettings(false)
+      }}>{view?.slots.map(slot => <option value={slot.id} key={slot.id}>{slot.name} · {slot.capacity} hidden</option>)}</select>
+    </label>
+    <label className="field-label">New brain capacity
+      <select value={newCapacity} onChange={event => setNewCapacity(Number(event.target.value) as Tier)}>
+        {TIERS.filter(tier => tier <= (view?.capacity ?? 32)).map(tier => <option value={tier} key={tier}>{tier.toLocaleString()} hidden neurons per skill</option>)}
+      </select>
+    </label>
+    <div className="form-line">
+      <button className="primary" disabled={!!calibration} onClick={() => {
+        void perform({ type: 'new', capacity: newCapacity }); setSettings(false)
+      }}><Plus size={16} /> New starter brain</button>
+      {calibration ? <button className="secondary" onClick={() => void perform({ type: 'cancelCalibration' })}>Skip calibration</button>
+        : <button className="secondary" onClick={() => void perform({ type: 'calibrate' })}>Recalibrate</button>}
+    </div>
+    {calibration && <p className="micro" role="status">Testing {calibration.toLocaleString()} hidden neurons…</p>}
+    <div className="form-line file-actions">
+      <button className="secondary" onClick={() => file.current?.click()}><Upload size={16} /> Import brain</button>
+      <button className="secondary" onClick={() => void exportBrain()}><Download size={16} /> Export brain</button>
+    </div>
+  </>
+
+  return <>
+    <header className="topbar">
+      <div className="topbar-inner">
+        <a className="wordmark" href="./" aria-label="AI Brain home"><span className="mark"><BrainCircuit size={23} /></span><span>AI<span className="wordmark-space"> </span>Brain</span></a>
+        <div className="top-actions">
+          <span className="save-state" role="status"><span className={view?.saved ? 'status-dot' : 'status-dot pending'} />{view?.saved ? 'Saved on this device' : view ? 'Session only' : 'Starting'}</span>
+          <button className="icon-button" title="How to use AI Brain" aria-label="How to use AI Brain" onClick={() => setHelp(true)}><CircleHelp size={19} /></button>
+          <button className="secondary settings-button" disabled={!view} onClick={() => setSettings(true)}><Settings2 size={17} /><span>Brain settings</span></button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section className="intro">
+        <div>
+          <div className="intro-kicker"><span className="orange-rule" /> NEURAL WORKSHOP</div>
+          <h1>AI Brain <span aria-hidden="true">.</span></h1>
+          <p>Teach a neural network, trace its decisions, and rewire it yourself.</p>
+        </div>
+        {view && <div className="device-readout"><Activity size={17} /><div><strong>{view.capacity.toLocaleString()} neurons</strong><span>Device capacity per skill</span></div></div>}
+      </section>
+
+      <nav className="work-tabs" aria-label="Learning workspaces">
+        {SKILLS.map(key => {
+          const Icon = COPY[key].icon
+          return <button aria-current={skill === key ? 'page' : undefined} disabled={!ready} key={key} onClick={() => switchSkill(key)}>
+            <Icon size={19} /><span>{COPY[key].tab}</span>
+          </button>
+        })}
+      </nav>
+
+      {notice && <div className="notice" role="status">{notice}<button aria-label="Dismiss message" onClick={() => setNotice('')}><X size={17} /></button></div>}
+      {fatal ? <section className="panel empty"><h2>Brain unavailable</h2><p>{fatal}</p><button className="primary" onClick={() => location.reload()}>Reload</button></section>
+        : !view || !net ? <section className="panel empty" aria-live="polite"><Activity size={28} /><h2>{calibration ? 'Sizing your brain' : 'Loading the starter'}</h2>
+          {calibration && <><p>Testing {calibration.toLocaleString()} hidden neurons on this device.</p>
+            <button className="secondary" onClick={() => void perform({ type: 'cancelCalibration' })}>Use 32 neurons</button></>}</section>
+        : !ready ? <section className="panel empty"><BrainCircuit size={28} /><h2>{view.active.name}</h2>
+          <p>This saved brain has a capacity of {view.brain.capacity.toLocaleString()} hidden neurons per skill. This device can run {view.capacity.toLocaleString()}.</p>
+          <p>{SKILLS.map(key => COPY[key].tab + ' ' + countHidden(view.brain.networks[key]).toLocaleString()).join(' · ')}</p>
+          <div className="form-line"><button className="primary" onClick={() => void perform({ type: 'new', capacity: view.capacity })}>Open device-sized starter</button>
+            <button className="secondary" onClick={() => void exportBrain()}>Export saved brain</button></div></section>
+        : <div className="workbench">
+          <aside className="panel lesson">
+            <div className="panel-heading"><div className="section-icon"><COPY_ICON skill={skill} /></div><div>
+              <h2>{COPY[skill].heading}</h2><p>{COPY[skill].instructions}</p>
+            </div></div>
+            <div className="lesson-body" key={activeId + skill}>
+              {skill === 'drawing' && <Drawing net={net} setInput={setInput} send={send} report={report} teach={teach} />}
+              {skill === 'numeric' && <Numeric net={net} setInput={setInput} send={send} report={report} />}
+              {skill === 'agent' && <Agent net={net} setInput={setInput} send={send} report={report} />}
+              <Scores labels={net.labels} result={prediction} pinned={pinned?.scores} />
+            </div>
+          </aside>
+          <div className="right-column">
+            <section className="panel network-panel" aria-labelledby="network-title">
+              <div className="network-heading">
+                <div className="panel-heading"><div className="section-icon"><NetworkIcon size={18} /></div>
+                  <div><h2 id="network-title">Neural network</h2><p>Inspect the connections behind the prediction.</p></div>
+                </div>
+                <button className="secondary guide-button" disabled={!prediction} onClick={guide}><BookOpen size={15} /> Guided edit</button>
+              </div>
+              <div className="canvas-shell">
+                <div className="canvas-top"><span><span className="status-dot" />{layer === null ? 'Network overview' : LAYER_NAMES[layer] + ' detail'}</span>
+                  <span>{net.edges.length.toLocaleString()} connections</span></div>
+                <Graph net={net} prediction={prediction} neuron={neuronId} edge={edgeId} layer={layer} page={page}
+                  setLayer={showLayer} chooseNeuron={chooseNeuron} chooseEdge={chooseEdge} />
+                <div className="canvas-bottom">
+                  <div className="layers" aria-label="Network layers">
+                    <button aria-pressed={layer === null} onClick={() => showLayer(null)}>Overview</button>
+                    {LAYER_NAMES.map((name, i) => <button key={name} aria-pressed={layer === i} onClick={() => showLayer(i)}>{name}</button>)}
+                  </div>
+                  <span className="canvas-caption"><span className="orange-dot" /> {countHidden(net).toLocaleString()} hidden</span>
+                </div>
+              </div>
+              <div className="network-footer">
+                <div className="form-line">
+                  <button className="secondary" onClick={() => void edit({ type: 'addNeuron' })}><Plus size={15} /> Add neuron</button>
+                  <button className="secondary" disabled={!view.undo[skill]} onClick={() => {
+                    void perform({ type: 'undo', skill }); setEdgeId('')
+                  }}><Undo2 size={15} /> Undo edit</button>
+                </div>
+                <span className="micro">{net.inputs.length} inputs · {net.labels.length} outputs</span>
+              </div>
+            </section>
+
+            <section className="panel inspect-panel" ref={inspector}>
+              <div className="panel-heading"><div className="section-icon"><SlidersHorizontal size={17} /></div><div>
+                <h2>Inspector</h2><p>{selectedEdge ? selectedEdge.from + ' → ' + selectedEdge.to
+                  : selectedNode ? labelNeuron(net, selectedNode) : 'Select a layer to inspect individual neurons.'}</p>
+              </div></div>
+              {layer !== null && <div className="inspect-body">
+                <div className="neuron-picker">
+                  <label className="field-label">Neuron
+                    <select value={selectedNode?.id ?? ''} onChange={event => chooseNeuron(event.target.value)}>
+                      <option value="">Choose a neuron</option>
+                      {counts[layer].map(node => <option value={node.id} key={node.id}>{labelNeuron(net, node)} · {node.id.slice(0, 13)}</option>)}
+                    </select>
+                  </label>
+                  <div className="pager"><button aria-label="Previous neurons" className="icon-button" disabled={page === 0} onClick={() => setPage(page - 1)}><ChevronLeft size={17} /></button>
+                    <span>{page + 1}/{Math.max(1, Math.ceil(counts[layer].length / PAGE))}</span>
+                    <button aria-label="Next neurons" className="icon-button" disabled={(page + 1) * PAGE >= counts[layer].length} onClick={() => setPage(page + 1)}><ChevronRight size={17} /></button></div>
+                </div>
+                {selectedNode && <div className="neuron-details">
+                  <div className="form-line">
+                    <span className="metric-chip">Activation {prediction?.activations[neuronId]?.toFixed(3) ?? '—'}</span>
+                    {selectedNode.layer < 2 && <button className="secondary" onClick={() => {
+                      setConnectFrom(selectedNode.id); setConnectTo('')
+                    }}><Cable size={15} /> Connect from here</button>}
+                    {selectedNode.layer === 1 && <button className="quiet-button" onClick={() => {
+                      void edit({ type: 'removeNeuron', id: selectedNode.id }); setNeuronId(''); setEdgeId('')
+                    }}>Remove neuron</button>}
+                  </div>
+                  {incoming.length > 0 && <details open={!selectedEdge}><summary>Incoming contributions · {incoming.length}</summary>
+                    <div className="connection-list">
+                      {incoming.map(({ link, contribution }) => <button key={link.id} onClick={() => chooseEdge(link.id)} aria-pressed={link.id === edgeId}>
+                        <span>{link.from} → {link.to}</span><span>{signed(contribution)}</span>
+                      </button>)}
+                    </div></details>}
+                  {outgoing.length > 0 && <label className="field-label">Outgoing connection
+                    <select value="" onChange={event => chooseEdge(event.target.value)}><option value="">Choose a connection</option>
+                      {outgoing.map(link => <option value={link.id} key={link.id}>{link.from} → {link.to}</option>)}</select>
+                  </label>}
+                </div>}
+                {connectFrom && <form className="connect-form" onSubmit={async event => {
+                  event.preventDefault()
+                  try {
+                    await send<'edit'>({ type: 'edit', skill, edit: { type: 'connect', from: connectFrom, to: connectTo } })
+                    setConnectFrom(''); setConnectTo('')
+                  } catch (error) { report(message(error)) }
+                }}>
+                  <label className="field-label">Destination for {connectFrom}
+                    <select value={connectTo} onChange={event => setConnectTo(event.target.value)}><option value="">Select a destination</option>
+                      {net.neurons.filter(node => node.layer > (net.neurons.find(item => item.id === connectFrom)?.layer ?? 2))
+                        .map(node => <option value={node.id} key={node.id}>{labelNeuron(net, node)}</option>)}</select>
+                  </label>
+                  <div className="form-line"><button className="primary" disabled={!connectTo}>Connect</button>
+                    <button className="quiet-button" type="button" onClick={() => { setConnectFrom(''); setConnectTo('') }}>Cancel</button></div>
+                </form>}
+                {selectedEdge && <div className="edge-editor">
+                  <form className="form-line" onSubmit={event => {
+                    event.preventDefault()
+                    if (weight.trim()) void edit({ type: 'weight', id: selectedEdge.id, value: Number(weight) })
+                  }}>
+                    <label className="field-label">Weight
+                      <input type="number" step="any" min={-PARAM_LIMIT} max={PARAM_LIMIT} value={weight} onChange={event => setWeight(event.target.value)} required />
+                    </label>
+                    <button className="primary">Apply</button>
+                    <button className="secondary" type="button" disabled={!prediction} onClick={compare}>{pinned ? 'Clear comparison' : 'Compare'}</button>
+                  </form>
+                  <div className="form-line">
+                    <button className="secondary" onClick={() => void edit({ type: 'freeze', id: selectedEdge.id })}>
+                      {selectedEdge.frozen ? <UnlockKeyhole size={15} /> : <LockKeyhole size={15} />}
+                      {selectedEdge.frozen ? 'Unfreeze' : 'Freeze weight'}
+                    </button>
+                    <button className="quiet-button" onClick={() => {
+                      void edit({ type: 'removeEdge', id: selectedEdge.id }); setEdgeId('')
+                    }}>Delete connection</button>
+                    <span className="micro">Contribution {signed(selectedEdge.weight * (prediction?.activations[selectedEdge.from] ?? 0))}</span>
+                  </div>
+                </div>}
+              </div>}
+            </section>
+          </div>
+
+          <section className="panel training-panel">
+            <div className="panel-heading"><div className="section-icon"><Activity size={18} /></div><div>
+              <h2>Training</h2><p>{sampleCount.toLocaleString()} training examples · {heldCount.toLocaleString()} held out · {net.steps.toLocaleString()} batches completed</p>
+            </div></div>
+            <div className="training-actions">
+              {running ? <button className="primary" onClick={() => void perform({ type: 'stop' })}><Pause size={16} /> Pause</button>
+                : <button className="primary" disabled={!sampleCount || teaching} onClick={() => void perform({
+                  type: 'train', skill, batches: skill === 'numeric' ? 200 : 100,
+                })}><Play size={15} /> Train brain</button>}
+            </div>
+            {currentTraining && <div className="training-metrics">
+              <progress aria-label="Training batches completed" value={currentTraining.step} max={currentTraining.total} />
+              <span>{currentTraining.step}/{currentTraining.total} batches</span>
+              <span>{heldCount ? 'Held-out' : 'Training set'} accuracy <strong>{Math.round(currentTraining.before.accuracy * 100)}% → {Math.round(currentTraining.after.accuracy * 100)}%</strong></span>
+              <span>Loss <strong>{currentTraining.before.loss.toFixed(2)} → {currentTraining.after.loss.toFixed(2)}</strong></span>
+            </div>}
+          </section>
+        </div>}
+      <footer><span><Check size={14} /> Training data stays in this browser.</span>
+        <a href="https://github.com/hassanraza-ai/ai-brain" target="_blank" rel="noreferrer"><GitBranch size={16} /> Source on GitHub <ArrowUpRight size={13} /></a></footer>
+    </main>
+
+    <input ref={file} type="file" hidden accept=".json,application/json" onChange={event => {
+      const source = event.target.files?.[0]; event.target.value = ''; void importBrain(source)
+    }} />
+    <dialog ref={dialog} aria-labelledby="dialog-title" onClose={() => { setHelp(false); setSettings(false) }}>
+      <div className="dialog-title"><h2 id="dialog-title">{help ? 'Using AI Brain' : 'Brain settings'}</h2>
+        <button className="icon-button" aria-label="Close dialog" onClick={() => { setSettings(false); setHelp(false) }}><X size={20} /></button></div>
+      {help ? <div className="help-body"><p><strong>Teach.</strong> Draw and label an example, import a numeric dataset, or record moves in the agent grid.</p>
+        <p><strong>Inspect.</strong> Open a graph layer and select a neuron to see its activation and incoming contributions.</p>
+        <p><strong>Rewire.</strong> Pin a prediction with Guided edit or Compare, then change a weight. Add forward connections from the inspector.</p>
+        <p><strong>Save.</strong> Your browser keeps checkpoints. Export a brain file from the settings to take it to another device.</p></div> : prefs}
+    </dialog>
+  </>
+}
+
+function COPY_ICON({ skill }: { skill: Skill }) {
+  const Icon = COPY[skill].icon
+  return <Icon size={18} />
+}
+
+createRoot(document.getElementById('root')!).render(<App />)
