@@ -95,7 +95,7 @@ export function NetworkLibrary({ slots, active, running, save, open, snapshot, i
 
       <details className="library-publish">
         <summary>Submit this network for publication</summary>
-        <p>The public file includes the graph, weights, input names, labels, and numeric preprocessing for all three skills.
+        <p>The public file includes the graph arrangement, weights, input names, labels, and numeric preprocessing for all three skills.
           Training examples stay in your browser. GitHub forks and pull requests are public, so check names and labels before uploading.</p>
         <form className="library-save" onSubmit={event => {
           event.preventDefault()

@@ -1,5 +1,5 @@
 import {
-  applyEdit, canRun, Engine, expandBrain, MAX_SAMPLES, rng, SKILLS, TIERS, validateBrain, validateSample,
+  applyEdit, canRun, Engine, expandBrain, MAX_SAMPLES, rng, SKILLS, TIERS, validateBrain, validateSample, withBrainLayouts,
 } from './brain.ts'
 import type { Brain, Network, Sample, Skill, Tier } from './brain.ts'
 import { calibrate, yieldTask } from './calibration.ts'
@@ -237,10 +237,10 @@ async function handle(cmd: Command): Promise<unknown> {
     const name = cmd.name.trim()
     if (!name || name.length > 80) throw new Error('Use a name between 1 and 80 characters.')
     await haltTraining()
-    await createSlot(structuredClone(brain), name)
+    await createSlot(structuredClone(withBrainLayouts(brain, cmd.layouts ?? brain.layouts)), name)
     return
   }
-  if (cmd.type === 'export') return brain
+  if (cmd.type === 'export') return withBrainLayouts(brain, cmd.layouts ?? brain.layouts)
   requireRuntime()
   if (cmd.type === 'simulate') return simulate(engine('agent'), cmd.grid)
   const skill = cmd.skill

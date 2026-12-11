@@ -3,13 +3,14 @@ import type { CSSProperties } from 'react'
 import { Focus, Minus, Plus, RotateCcw } from 'lucide-react'
 import { edgeId } from './brain.ts'
 import type { Edge, Network, Neuron, Prediction } from './brain.ts'
-import { screenPoint, worldPoint } from './graphLayout.ts'
-import type { Point } from './graphLayout.ts'
+import { GRAPH_PAGE_SIZE as PAGE, screenPoint, worldPoint } from './graphLayout.ts'
+import type { Layout, Point } from './graphLayout.ts'
 import { GraphMinimap } from './GraphMinimap.tsx'
 import { useGraphNavigation } from './useGraphNavigation.ts'
 
 type GraphProps = {
   layoutKey: string
+  initialLayout?: Layout
   net: Network
   prediction?: Prediction
   neuron: string
@@ -35,7 +36,7 @@ const arrowOffsets: Record<string, Point> = {
 }
 
 export const LAYER_NAMES = ['Inputs', 'Hidden', 'Outputs']
-export const PAGE = 8
+export { PAGE }
 export const labelNeuron = (net: Network, node: Neuron) => node.layer === 1 ? 'Neuron ' + node.id.slice(1, 8)
   : (node.layer === 0 ? net.inputs : net.labels)[Number(node.id.slice(1))]
 
@@ -47,7 +48,7 @@ function curve(ctx: CanvasRenderingContext2D, a: Dot, b: Dot) {
   ctx.stroke()
 }
 
-export function Graph({ layoutKey, net, prediction, neuron, edge, layer, page, setLayer, chooseNeuron, chooseEdge,
+export function Graph({ layoutKey, initialLayout, net, prediction, neuron, edge, layer, page, setLayer, chooseNeuron, chooseEdge,
   editable, linkFrom, setLinkFrom, connect }: GraphProps) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const hit = useRef<{ dots: Dot[]; lines: Line[] }>({ dots: [], lines: [] })
@@ -55,7 +56,7 @@ export function Graph({ layoutKey, net, prediction, neuron, edge, layer, page, s
   const [wire, setWire] = useState<{ id: string; x: number; y: number }>()
   const dragging = useRef<Drag | null>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
-  const navigation = useGraphNavigation(layoutKey, size)
+  const navigation = useGraphNavigation(layoutKey, size, initialLayout)
   const { viewport, nodes: placements, preview } = navigation
   const { zoom } = viewport
   const nodeScale = Math.min(1.65, Math.max(0.75, zoom))

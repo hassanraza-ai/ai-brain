@@ -1,4 +1,4 @@
-import { SKILLS } from './brain.ts'
+import { SKILLS, withBrainLayouts } from './brain.ts'
 import type { Brain, Network } from './brain.ts'
 
 function withoutExamples(net: Network): Network {
@@ -14,12 +14,12 @@ function withoutExamples(net: Network): Network {
 }
 
 export function librarySnapshot(brain: Brain): Brain {
-  return {
+  return withBrainLayouts({
     format: brain.format,
     starter: 'Public library',
     capacity: brain.capacity,
     networks: Object.fromEntries(SKILLS.map(skill => [skill, withoutExamples(brain.networks[skill])])) as Brain['networks'],
-  }
+  }, brain.layouts)
 }
 
 export function libraryFilename(title: string) {

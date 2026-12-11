@@ -10,8 +10,8 @@ test('every public library file is a valid sanitized network', () => {
     assert.ok(file.isFile() && validLibraryFile(file.name), 'Invalid library file ' + file.name)
     const bytes = readFileSync(new URL(file.name, directory))
     assert.ok(bytes.length <= FILE_LIMIT, file.name + ' exceeds the download limit')
-    const brain = validateBrain(JSON.parse(bytes.toString('utf8')))
-    assert.deepEqual(brain, librarySnapshot(brain), file.name + ' must use the public export format without training examples')
+    const source: unknown = JSON.parse(bytes.toString('utf8'))
+    assert.deepEqual(source, librarySnapshot(validateBrain(source)), file.name + ' must use the public export format without training examples')
   }
 })
 
@@ -25,4 +25,27 @@ test('public export excludes training examples and metadata outside the model sc
   assert.ok(!JSON.stringify(snapshot).includes('private note'))
   assert.equal(snapshot.networks.numeric.edges[0].weight, source.networks.numeric.edges[0].weight)
   assert.equal(libraryFilename('  Route (Rev 2)  '), 'route-rev-2.brain.json')
+})
+
+
+test('layout metadata is optional and only valid placements are exported', () => {
+  const source = JSON.parse(readFileSync(new URL('../public/models/starter.brain.json', import.meta.url), 'utf8'))
+  assert.equal(validateBrain(source).layouts, undefined)
+  source.layouts = {
+    drawing: {
+      nodes: { h0: { x: 0.32, y: 0.74, note: 'private' }, h1: { x: -100, y: 1 }, h1000: { x: 0, y: 0 } },
+      viewport: { x: 0.1, y: -0.1, zoom: 1.2, note: 'private' },
+      focus: { layer: 1, page: 0, note: 'private' },
+    },
+    other: { nodes: {}, viewport: { x: 0, y: 0, zoom: 2 } },
+  }
+  const model = validateBrain(source)
+  assert.deepEqual(librarySnapshot(model).layouts, {
+    drawing: {
+      nodes: { h0: { x: 0.32, y: 0.74 } },
+      viewport: { x: 0.1, y: -0.1, zoom: 1.2 },
+      focus: { layer: 1, page: 0 },
+    },
+  })
+  assert.ok(model.networks.drawing.examples.length)
 })

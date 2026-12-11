@@ -1,3 +1,6 @@
+import { GRAPH_PAGE_SIZE, initialViewport, parseLayout } from './graphLayout.ts'
+import type { NetworkLayouts } from './graphLayout.ts'
+
 export const SKILLS = ['drawing', 'numeric', 'agent'] as const
 export type Skill = typeof SKILLS[number]
 export const TIERS = [32, 128, 512, 2048] as const
@@ -28,6 +31,7 @@ export type Brain = {
   starter: string
   capacity: Tier
   networks: Record<Skill, Network>
+  layouts?: NetworkLayouts
 }
 export type Prediction = { scores: number[]; activations: Record<string, number> }
 export type Metrics = { accuracy: number; loss: number; count: number }
@@ -124,7 +128,30 @@ export function validateBrain(data: unknown): Brain {
   if (!brain || brain.format !== 1 || typeof brain.starter !== 'string' || brain.starter.length > 80
     || !TIERS.includes(brain.capacity) || !brain.networks) throw new Error('Unsupported brain file.')
   for (const skill of SKILLS) validateNetwork(brain.networks[skill], skill, brain.capacity)
-  return brain
+  return withBrainLayouts(brain, brain.layouts)
+}
+
+export function withBrainLayouts(brain: Brain, layouts: unknown): Brain {
+  const result: NetworkLayouts = {}
+  for (const skill of SKILLS) {
+    const candidate = (layouts as NetworkLayouts | undefined)?.[skill]
+    if (!candidate) continue
+    const neurons = brain.networks[skill].neurons
+    const layout = parseLayout(candidate, new Set(neurons.map(node => node.id)))
+    if (layout.focus && layout.focus.page > 0
+      && layout.focus.page * GRAPH_PAGE_SIZE >= neurons.filter(node => node.layer === layout.focus?.layer).length) {
+      delete layout.focus
+    }
+    const { viewport, nodes, focus } = layout
+    if (focus?.page || (focus && focus.layer !== 1) || Object.keys(nodes).length
+      || viewport.x !== initialViewport.x || viewport.y !== initialViewport.y || viewport.zoom !== initialViewport.zoom) {
+      result[skill] = layout
+    }
+  }
+  const model = { ...brain }
+  if (Object.keys(result).length) model.layouts = result
+  else delete model.layouts
+  return model
 }
 
 const names = (value: unknown, min: number, max: number): value is string[] =>

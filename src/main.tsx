@@ -8,6 +8,8 @@ import {
 import { DEFAULT_CONNECTION_WEIGHT, FILE_LIMIT, PARAM_LIMIT, SKILLS, TIERS, countHidden, edgeId as connectionId, winner } from './brain.ts'
 import type { Brain, Edit, Prediction, Sample, Skill, Tier } from './brain.ts'
 import { Graph, labelNeuron, LAYER_NAMES, PAGE } from './Graph.tsx'
+import { graphLayoutKey, readLayout } from './graphLayout.ts'
+import type { GraphFocus, NetworkLayouts } from './graphLayout.ts'
 import type { Command, Event as WorkerEvent, Reply, Training, View } from './protocol.ts'
 import { Agent, Drawing, Numeric, Scores } from './Workspaces.tsx'
 import type { Send } from './Workspaces.tsx'
@@ -59,7 +61,7 @@ function App() {
   const [input, setInput] = useState<number[]>([])
   const [prediction, setPrediction] = useState<Prediction>()
   const [pinned, setPinned] = useState<{ input: number[]; scores: number[] }>()
-  const [layer, setLayer] = useState<number | null>(1)
+  const [layer, setLayer] = useState<0 | 1 | 2 | null>(1)
   const [page, setPage] = useState(0)
   const [neuronId, setNeuronId] = useState('')
   const [edgeId, setEdgeId] = useState('')
@@ -78,6 +80,7 @@ function App() {
   const file = useRef<HTMLInputElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const inferVersion = useRef(0)
+  const visitedGraphPages = useRef(new Map<string, GraphFocus | undefined>())
 
   const send = useCallback((cmd: Command) => new Promise<unknown>((resolve, reject) => {
     if (!worker.current) { reject(new Error('The training worker is unavailable.')); return }
@@ -145,12 +148,11 @@ function App() {
   const pageCount = layer === null ? 1 : Math.max(1, Math.ceil(counts[layer]?.length / PAGE) || 1)
   const outgoing = useMemo(() => net?.edges.filter(link => link.from === neuronId) ?? [], [net, neuronId])
 
-  function clearSelection() {
-    setLayer(1); setPage(0); setNeuronId(''); setEdgeId(''); setConnectFrom(''); setConnectTo(''); setLinkFrom(''); setPinned(undefined); setFocusWeightRequested(false)
+  function clearSelection(focus?: GraphFocus) {
+    setLayer(focus?.layer ?? 1); setPage(focus?.page ?? 0); setNeuronId(''); setEdgeId(''); setConnectFrom(''); setConnectTo(''); setLinkFrom(''); setPinned(undefined); setFocusWeightRequested(false)
   }
 
   useEffect(() => {
-    clearSelection()
     setTraining(undefined)
     setPrediction(undefined)
   }, [activeId])
@@ -158,6 +160,10 @@ function App() {
   useEffect(() => {
     if (page >= pageCount) setPage(pageCount - 1)
   }, [page, pageCount])
+
+  useEffect(() => {
+    clearSelection(view?.brain.layouts?.[skill]?.focus)
+  }, [activeId, skill])
 
   useEffect(() => {
     const version = ++inferVersion.current
@@ -198,12 +204,12 @@ function App() {
 
   function switchSkill(next: Skill) {
     if (next === skill) return
-    clearSelection()
+    if (activeId) visitedGraphPages.current.set(graphLayoutKey(activeId, skill), layer === null ? undefined : { layer, page })
     setPrediction(undefined); setInput([]); setSkill(next)
   }
 
   function showLayer(next: number | null) {
-    setLayer(next); setPage(0); setNeuronId(''); setEdgeId('')
+    setLayer(next === 0 || next === 1 || next === 2 ? next : null); setPage(0); setNeuronId(''); setEdgeId('')
     if (next === null) setLinkFrom('')
   }
 
@@ -363,9 +369,27 @@ function App() {
     finally { setTeaching(false) }
   }
 
+  function currentGraphLayouts(): NetworkLayouts | undefined {
+    if (!activeId || !view) return undefined
+    const layouts: NetworkLayouts = {}
+    for (const workspace of SKILLS) {
+      const key = graphLayoutKey(activeId, workspace)
+      const layout = readLayout(key, view.brain.layouts?.[workspace])
+      const focus = workspace === skill
+        ? (layer === null ? undefined : { layer, page })
+        : (visitedGraphPages.current.has(key) ? visitedGraphPages.current.get(key) : layout.focus)
+      layouts[workspace] = { ...layout, focus }
+    }
+    return layouts
+  }
+
+  function exportSnapshot() {
+    return send<'export'>({ type: 'export', layouts: currentGraphLayouts() })
+  }
+
   async function exportBrain() {
     try {
-      const brain = await send<'export'>({ type: 'export' })
+      const brain = await exportSnapshot()
       downloadBrain(brain, 'ai-brain-' + brain.starter.replace(/[^a-zA-Z0-9.-]/g, '-') + '.brain.json')
     } catch (error) { report(message(error)) }
   }
@@ -489,7 +513,8 @@ function App() {
               <div className="canvas-shell">
                 <div className="canvas-top"><span><span className="status-dot" />{layer === null ? 'Network overview' : LAYER_NAMES[layer] + ' detail'}</span>
                   <span><span className="graph-count">{net.edges.length.toLocaleString()}</span> connections</span></div>
-                <Graph key={activeId + '/' + skill} layoutKey={'ai-brain-layout-v1/' + activeId + '/' + skill} net={net} prediction={prediction} neuron={neuronId} edge={edgeId} layer={layer} page={page}
+                <Graph key={activeId + '/' + skill} layoutKey={graphLayoutKey(view.active.id, skill)}
+                  initialLayout={view.brain.layouts?.[skill]} net={net} prediction={prediction} neuron={neuronId} edge={edgeId} layer={layer} page={page}
                   setLayer={showLayer} chooseNeuron={chooseNeuron} chooseEdge={selectGraphEdge}
                   editable={!trainingTutorial && !drawingTutorial} linkFrom={linkSource?.id ?? ''} setLinkFrom={id => {
                     setConnectFrom(''); setConnectTo(''); setLinkFrom(id)
@@ -653,13 +678,18 @@ function App() {
       {openDialog === 'settings' && prefs}
       {openDialog === 'library' && view && <NetworkLibrary key={view.active.id} slots={view.slots} active={view.active}
         running={running || teaching} save={async name => {
-          await send<'saveCopy'>({ type: 'saveCopy', name })
+          await send<'saveCopy'>({ type: 'saveCopy', name, layouts: currentGraphLayouts() })
           setOpenDialog(undefined)
           report('Created private copy “' + name + '”.')
         }}
         open={async id => { await send<'open'>({ type: 'open', id }); setOpenDialog(undefined) }}
-        snapshot={() => send<'export'>({ type: 'export' })}
-        importCopy={async (data, name) => { await send<'import'>({ type: 'import', data, name }); setOpenDialog(undefined) }} />}
+        snapshot={exportSnapshot}
+        importCopy={async (data, name) => {
+          await send<'import'>({ type: 'import', data, name })
+          const arrangedWorkspace = data.layouts?.[skill] ? skill : SKILLS.find(workspace => data.layouts?.[workspace])
+          if (arrangedWorkspace) switchSkill(arrangedWorkspace)
+          setOpenDialog(undefined)
+        }} />}
     </dialog>
   </>
 }

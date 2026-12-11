@@ -1,3 +1,4 @@
+import type { NetworkLayouts } from './graphLayout.ts'
 import type { Brain, Edit, Metrics, Prediction, Sample, Skill, Tier } from './brain.ts'
 import type { Measurement } from './calibration.ts'
 import type { Slot } from './storage.ts'
@@ -11,8 +12,8 @@ export type Command =
   | { type: 'tutorial'; skill: Skill }
   | { type: 'open'; id: string }
   | { type: 'import'; data: unknown; name: string }
-  | { type: 'export' }
-  | { type: 'saveCopy'; name: string }
+  | { type: 'export'; layouts?: NetworkLayouts }
+  | { type: 'saveCopy'; name: string; layouts?: NetworkLayouts }
   | { type: 'predict'; skill: Skill; input: number[] }
   | { type: 'simulate'; grid: Grid }
   | { type: 'edit'; skill: Skill; edit: Edit }

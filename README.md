@@ -23,11 +23,11 @@ Drag a neuron to place it, and drag the background to pan. Use the wheel, pinch,
 
 ## Network library
 
-Open **Library** from the home screen to save a named private copy, reopen your saved networks, or open an approved public network as a local copy. Private copies stay in the current browser. Use **Export brain** in Brain settings for a transferable backup that includes your training examples.
+Open **Library** from the home screen to save a named private copy, reopen your saved networks, or open an approved public network as a local copy. Private copies stay in the current browser. Use **Export brain** in Brain settings for a transferable backup that includes your graph layouts and training examples.
 
 ### Publishing a network
 
-1. Open the network you want to share. In **Library**, expand **Submit this network for publication**, enter a name, and download its public file. Review the exported input names, labels, and model parameters before uploading. The public file excludes training examples and local layouts.
+1. Open the network you want to share. In **Library**, expand **Submit this network for publication**, enter a name, and download its public file. Review the exported input names, labels, and model parameters before uploading. The public file includes each workspace’s neuron arrangement and saved view. Training examples stay private.
 2. Fork this repository on GitHub and upload the downloaded `.brain.json` file under `library/` on a branch in your fork. Open a pull request against `main`. For example, with a local checkout of your fork, copy the file into `library/`, commit it, push your branch, and open the pull request.
 3. The maintainer checks the name, shared data, and model before merging. The site lists approved networks after GitHub Pages deploys. To remove a listing, open its GitHub file and propose deleting it in a pull request. Previously downloaded copies and the repository’s history may retain it.
 

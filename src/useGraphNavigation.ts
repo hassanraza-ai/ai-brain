@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
-import { centerViewport, fitViewport, initialViewport, panBy, readLayout, screenPoint, worldPoint, writeLayout, zoomAt } from './graphLayout.ts'
-import type { Point, Size, Viewport } from './graphLayout.ts'
+import { centerViewport, fitViewport, initialViewport, panBy, readLayout, rememberLayout, screenPoint, worldPoint, writeLayout, zoomAt } from './graphLayout.ts'
+import type { Layout, Point, Size, Viewport } from './graphLayout.ts'
 
 type NodePlacement = { id: string; point: Point }
 type Pointer = { point: Point; start: Point; viewport: Viewport; node?: NodePlacement; moved: boolean }
@@ -10,8 +10,8 @@ const delta = (a: Point, b: Point) => ({ x: a.x - b.x, y: a.y - b.y })
 const center = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 
-export function useGraphNavigation(key: string, size: Size) {
-  const [layout, setLayout] = useState(() => readLayout(key))
+export function useGraphNavigation(key: string, size: Size, initialLayout?: Layout) {
+  const [layout, setLayout] = useState(() => readLayout(key, initialLayout))
   const [viewport, setViewport] = useState(layout.viewport)
   const [preview, setPreview] = useState<NodePlacement>()
   const [panning, setPanning] = useState(false)
@@ -37,6 +37,7 @@ export function useGraphNavigation(key: string, size: Size) {
 
   function persist(next = snapshot.current) {
     snapshot.current = next
+    rememberLayout(key, next)
     dirty.current = true
     clearTimeout(timer.current)
     timer.current = setTimeout(() => {

@@ -1,4 +1,5 @@
 import { SKILLS } from './brain.ts'
+import type { NetworkLayouts } from './graphLayout.ts'
 import type { Brain, Network, Skill, Tier } from './brain.ts'
 
 export type Slot = { id: string; name: string; starter: string; capacity: Tier }
@@ -68,6 +69,7 @@ function readMany(db: IDBDatabase, keys: string[]) {
 const base = (id: string, skill: Skill) => id + '/' + skill
 const params = (id: string, skill: Skill) => base(id, skill) + '/parameters'
 const token = (id: string, skill: Skill) => base(id, skill) + '/token'
+const layoutKey = (id: string) => id + '/layouts'
 
 export type Revisions = Partial<Record<Skill, string>>
 
@@ -76,13 +78,17 @@ export async function readIndex(db: IDBDatabase) {
 }
 
 export async function readSlot(db: IDBDatabase, slot: Slot) {
-  const values = await readMany(db, SKILLS.flatMap(skill => [base(slot.id, skill), params(slot.id, skill), token(slot.id, skill)]))
+  const [layouts, ...values] = await readMany(db, [
+    layoutKey(slot.id),
+    ...SKILLS.flatMap(skill => [base(slot.id, skill), params(slot.id, skill), token(slot.id, skill)]),
+  ])
   const networks = Object.fromEntries(SKILLS.map((skill, index) => [skill,
     restore(values[index * 3] as Network, values[index * 3 + 1] as Parameters),
   ])) as Brain['networks']
   const revisions: Revisions = {}
   SKILLS.forEach((skill, index) => { revisions[skill] = values[index * 3 + 2] as string | undefined })
   const brain: Brain = { format: 1, starter: slot.starter, capacity: slot.capacity, networks }
+  if (layouts) brain.layouts = layouts as NetworkLayouts
   return { brain, revisions }
 }
 
@@ -93,7 +99,10 @@ export function activateSlot(db: IDBDatabase, slot: Slot, brain?: Brain) {
       const previous = request.result as Index | undefined
       const slots = previous?.slots ?? []
       const index = { active: slot.id, slots: slots.some(item => item.id === slot.id) ? slots : [...slots, slot] }
-      if (brain) for (const skill of SKILLS) store.put(brain.networks[skill], base(slot.id, skill))
+      if (brain) {
+        for (const skill of SKILLS) store.put(brain.networks[skill], base(slot.id, skill))
+        if (brain.layouts) store.put(brain.layouts, layoutKey(slot.id))
+      }
       store.put(index, 'index')
       complete(index)
     }
