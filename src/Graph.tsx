@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { Focus, Minus, Plus } from 'lucide-react'
+import { Focus, Minus, Plus, RotateCcw } from 'lucide-react'
 import { edgeId } from './brain.ts'
 import type { Edge, Network, Neuron, Prediction } from './brain.ts'
+import { screenPoint, worldPoint } from './graphLayout.ts'
+import type { Point } from './graphLayout.ts'
+import { useGraphNavigation } from './useGraphNavigation.ts'
 
 type GraphProps = {
+  layoutKey: string
   net: Network
   prediction?: Prediction
   neuron: string
@@ -21,11 +25,13 @@ type GraphProps = {
 }
 type Dot = { id: string; x: number; y: number; radius: number; height?: number; layer?: number }
 type Line = { id: string; from: Dot; to: Dot }
-type Position = Dot & { node: Neuron }
+type Position = Dot & { node: Neuron; world: Point }
 type Drag = { id: string; startX: number; startY: number }
 const accents = ['#80d9e6', '#a9edbd', '#ffc489']
-const columnX = (width: number, group: number, zoom: number) =>
-  width * (0.5 + (group - 1) * 0.32 * Math.min(1.28, zoom))
+const columnX = (group: number) => 0.18 + group * 0.32
+const arrowOffsets: Record<string, Point> = {
+  ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
+}
 
 export const LAYER_NAMES = ['Inputs', 'Hidden', 'Outputs']
 export const PAGE = 8
@@ -40,15 +46,18 @@ function curve(ctx: CanvasRenderingContext2D, a: Dot, b: Dot) {
   ctx.stroke()
 }
 
-export function Graph({ net, prediction, neuron, edge, layer, page, setLayer, chooseNeuron, chooseEdge,
+export function Graph({ layoutKey, net, prediction, neuron, edge, layer, page, setLayer, chooseNeuron, chooseEdge,
   editable, linkFrom, setLinkFrom, connect }: GraphProps) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const hit = useRef<{ dots: Dot[]; lines: Line[] }>({ dots: [], lines: [] })
-  const [zoom, setZoom] = useState(1)
   const [hover, setHover] = useState('')
   const [wire, setWire] = useState<{ id: string; x: number; y: number }>()
   const dragging = useRef<Drag | null>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
+  const navigation = useGraphNavigation(layoutKey, size)
+  const { viewport, nodes: placements, preview } = navigation
+  const { zoom } = viewport
+  const nodeScale = Math.min(1.65, Math.max(0.75, zoom))
 
   useEffect(() => {
     const el = canvas.current!
@@ -64,31 +73,33 @@ export function Graph({ net, prediction, neuron, edge, layer, page, setLayer, ch
   const nodeById = useMemo(() => new Map(net.neurons.map(node => [node.id, node])), [net.neurons])
   const edgeIds = useMemo(() => new Set(net.edges.map(link => link.id)), [net.edges])
   const source = nodeById.get(linkFrom)
-  const positions = useMemo(() => {
-    if (layer === null || !size.width || !size.height) return []
+  const visibleGroups = useMemo(() => {
+    if (layer === null) return []
     const selected = net.edges.find(link => link.id === edge)
-    const focused = groups[layer].slice(page * PAGE, (page + 1) * PAGE)
-    const positions: Position[] = []
-    groups.forEach((group, i) => {
-      const preferred = [selected?.from, selected?.to, neuron, linkFrom]
-      const ordered = i === layer ? focused : [...group].sort((a, b) => {
-        const priority = (node: Neuron) => preferred.includes(node.id) ? 2
-          : source && node.layer > source.layer && !edgeIds.has(edgeId(source.id, node.id)) ? 1 : 0
-        return priority(b) - priority(a)
-      }).slice(0, PAGE)
-      const midpoint = size.height * 0.52
-      const spacing = Math.min((size.height - 68) / PAGE, 32 * zoom)
-      const x = columnX(size.width, i, zoom)
-      ordered.forEach((node, index) => positions.push({
-        id: node.id, node, x, y: midpoint + (index - (ordered.length - 1) / 2) * spacing,
-        radius: 13,
-      }))
-    })
-    return positions
-  }, [edge, edgeIds, groups, layer, linkFrom, net.edges, neuron, page, size, source, zoom])
+    const preferred = new Set([selected?.from, selected?.to, neuron, linkFrom])
+    const priority = (node: Neuron) => {
+      if (preferred.has(node.id)) return 2
+      return source && node.layer > source.layer && !edgeIds.has(edgeId(source.id, node.id)) ? 1 : 0
+    }
+    return groups.map((group, i) => i === layer ? group.slice(page * PAGE, (page + 1) * PAGE)
+      : [...group].sort((a, b) => priority(b) - priority(a)).slice(0, PAGE))
+  }, [edge, edgeIds, groups, layer, linkFrom, net.edges, neuron, page, source])
+  const visibleLinks = useMemo(() => {
+    if (!visibleGroups.length) return []
+    const ids = new Set(visibleGroups.flat().map(node => node.id))
+    return net.edges.filter(link => ids.has(link.from) && ids.has(link.to))
+  }, [net.edges, visibleGroups])
+  const positions = useMemo(() => {
+    if (!size.width || !size.height) return []
+    const spacing = Math.min((size.height - 68) / PAGE, 32) / size.height
+    return visibleGroups.flatMap((group, layerIndex): Position[] => group.map((node, index) => {
+      const world = (preview?.id === node.id ? preview.point : placements[node.id]) ?? {
+        x: columnX(layerIndex), y: 0.52 + (index - (group.length - 1) / 2) * spacing,
+      }
+      return { id: node.id, node, world, ...screenPoint(world, viewport, size), radius: 13 * nodeScale }
+    }))
+  }, [visibleGroups, size, viewport, preview, placements, nodeScale])
   const shown = useMemo(() => new Map(positions.map(dot => [dot.id, dot])), [positions])
-  const visibleLinks = useMemo(() => layer === null ? []
-    : net.edges.filter(link => shown.has(link.from) && shown.has(link.to)), [layer, net.edges, shown])
 
   useEffect(() => {
     const el = canvas.current!
@@ -101,10 +112,9 @@ export function Graph({ net, prediction, neuron, edge, layer, page, setLayer, ch
     ctx.scale(ratio, ratio)
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    const midY = height * 0.52
-    const yAt = (value: number) => midY + (value - midY) * zoom
-    const xAt = (value: number) => width / 2 + (value - width / 2) * zoom
-    const center = (group: number) => xAt(width * (0.18 + group * 0.32))
+    const yAt = (value: number) => screenPoint({ x: 0, y: value / height }, viewport, size).y
+    const midY = yAt(height * 0.52)
+    const center = (group: number) => screenPoint({ x: columnX(group), y: 0 }, viewport, size).x
     const dots: Dot[] = []
     const lines: Line[] = []
     if (layer === null) {
@@ -115,7 +125,7 @@ export function Graph({ net, prediction, neuron, edge, layer, page, setLayer, ch
         return Array.from({ length: count }, (_, i): Dot => ({
           id: group[Math.floor(i * group.length / count)].id,
           x: center(groupIndex) + ((i % columns) - (columns - 1) / 2) * 18 * zoom,
-          y: yAt(midY + (Math.floor(i / columns) - (Math.ceil(count / columns) - 1) / 2) * 24),
+          y: yAt(height * 0.52 + (Math.floor(i / columns) - (Math.ceil(count / columns) - 1) / 2) * 24),
           radius: 3.8 * zoom,
         }))
       })
@@ -164,29 +174,31 @@ export function Graph({ net, prediction, neuron, edge, layer, page, setLayer, ch
         }
         ctx.font = '600 12px system-ui'
         ctx.fillStyle = tint
-        ctx.fillText(LAYER_NAMES[i].toUpperCase(), x, yAt(midY - 98))
+        ctx.fillText(LAYER_NAMES[i].toUpperCase(), x, yAt(height * 0.52 - 98))
         ctx.font = '12px monospace'
         ctx.fillStyle = '#e1ebe2'
-        ctx.fillText(group.length + ' neurons', x, yAt(midY + 97))
+        ctx.fillText(group.length + ' neurons', x, yAt(height * 0.52 + 97))
         ctx.font = '10px monospace'
         ctx.fillStyle = '#a2bcaa'
-        ctx.fillText('mean |a| ' + activity.toFixed(2), x, yAt(midY + 116))
+        ctx.fillText('mean |a| ' + activity.toFixed(2), x, yAt(height * 0.52 + 116))
         dots.push({ id: String(i), x, y: midY, radius: Math.max(radius, 38), height: 76 * zoom, layer: i })
       })
     } else {
       for (let i = 0; i < groups.length; i++) {
-        const x = columnX(width, i, zoom)
+        const x = center(i)
+        const top = yAt(36)
+        const bottom = yAt(height - 29)
         ctx.fillStyle = accents[i] + '0c'
-        ctx.fillRect(x - 24, 36, 48, height - 70)
+        ctx.fillRect(x - 24 * nodeScale, top, 48 * nodeScale, bottom - top)
         ctx.strokeStyle = accents[i] + '21'
         ctx.lineWidth = 1
         ctx.beginPath()
-        ctx.moveTo(x, 38)
-        ctx.lineTo(x, height - 29)
+        ctx.moveTo(x, top)
+        ctx.lineTo(x, bottom)
         ctx.stroke()
         ctx.fillStyle = accents[i]
         ctx.font = '600 10px system-ui'
-        ctx.fillText(LAYER_NAMES[i].toUpperCase(), x, 19)
+        ctx.fillText(LAYER_NAMES[i].toUpperCase(), x, yAt(19))
       }
       function drawLink(link: Edge) {
         const a = shown.get(link.from)
@@ -220,7 +232,7 @@ export function Graph({ net, prediction, neuron, edge, layer, page, setLayer, ch
       }
     }
     hit.current = { dots, lines }
-  }, [net, prediction, neuron, edge, layer, size, zoom, groups, shown, hover, wire, visibleLinks])
+  }, [net, prediction, neuron, edge, layer, size, zoom, groups, shown, hover, wire, visibleLinks, viewport, nodeScale])
 
   function target(clientX: number, clientY: number) {
     const bounds = canvas.current!.getBoundingClientRect()
@@ -232,19 +244,24 @@ export function Graph({ net, prediction, neuron, edge, layer, page, setLayer, ch
     let best = 64
     if (!dot) for (const candidate of hit.current.lines) {
       const { from, to } = candidate
-      if (x < from.x - 8 || x > to.x + 8 || y < Math.min(from.y, to.y) - 8 || y > Math.max(from.y, to.y) + 8) continue
-      let left = 0
-      let right = 1
-      // The curve moves monotonically between columns, so find its height at the pointer's x.
-      for (let i = 0; i < 10; i++) {
-        const t = (left + right) / 2
-        const fraction = (3 * t - 3 * t * t + 2 * t ** 3) / 2
-        if (from.x + (to.x - from.x) * fraction < x) left = t
-        else right = t
+      if (x < Math.min(from.x, to.x) - 8 || x > Math.max(from.x, to.x) + 8
+        || y < Math.min(from.y, to.y) - 8 || y > Math.max(from.y, to.y) + 8) continue
+      // Measure against the same curve drawn on the canvas, including wires running leftward or vertically.
+      let previous: Point = from
+      let distance = Infinity
+      for (let sample = 1; sample <= 18; sample++) {
+        const t = sample / 18
+        const next = {
+          x: from.x + (to.x - from.x) * (3 * t - 3 * t * t + 2 * t ** 3) / 2,
+          y: from.y + (to.y - from.y) * t * t * (3 - 2 * t),
+        }
+        const dx = next.x - previous.x
+        const dy = next.y - previous.y
+        const length = dx * dx + dy * dy
+        const offset = length ? Math.min(1, Math.max(0, ((x - previous.x) * dx + (y - previous.y) * dy) / length)) : 0
+        distance = Math.min(distance, (x - previous.x - dx * offset) ** 2 + (y - previous.y - dy * offset) ** 2)
+        previous = next
       }
-      const t = (left + right) / 2
-      const curveY = from.y + (to.y - from.y) * t * t * (3 - 2 * t)
-      const distance = (y - curveY) ** 2
       if (distance <= best) { best = distance; line = candidate }
     }
     return { dot, line }
@@ -254,14 +271,42 @@ export function Graph({ net, prediction, neuron, edge, layer, page, setLayer, ch
     return editable && source && node.layer > source.layer && !edgeIds.has(edgeId(source.id, node.id))
   }
 
-  return <div className="graph-surface" onKeyDown={event => {
-    if (event.key === 'Escape' && linkFrom) { event.stopPropagation(); setLinkFrom('') }
-  }}>
-    <canvas ref={canvas} role="img" aria-label="Neural network. Select a neuron or connection to inspect it."
-      style={{ cursor: hover ? 'pointer' : 'default' }}
-      onPointerMove={event => {
-        const { dot, line } = target(event.clientX, event.clientY)
-        setHover(line?.id ?? (dot ? 'group' : ''))
+  const fit = () => navigation.fit(positions.map(dot => dot.world))
+  return <div ref={navigation.bounds} className={'graph-surface' + (navigation.panning ? ' graph-panning' : '')}
+    style={{
+      backgroundSize: 16 * zoom + 'px ' + 16 * zoom + 'px, auto',
+      backgroundPosition: (viewport.x * size.width + 8) + 'px ' + (viewport.y * size.height + 8) + 'px, center',
+    }}
+    onPointerMove={event => {
+      if (navigation.move(event)) return
+      if (event.target !== canvas.current) return
+      const { dot, line } = target(event.clientX, event.clientY)
+      setHover(line?.id ?? (dot ? 'group' : ''))
+    }}
+    onPointerUp={event => navigation.end(event)}
+    onPointerCancel={event => navigation.end(event, true)}
+    onClickCapture={event => {
+      if (event.detail !== 0 && navigation.ignoreClick.current
+        && (event.target === canvas.current || (event.target as HTMLElement).closest('.graph-neuron'))) {
+        event.stopPropagation()
+      }
+    }}
+    onKeyDown={event => {
+      if (event.key === 'Escape' && linkFrom) { event.stopPropagation(); setLinkFrom('') }
+    }}>
+    <canvas ref={canvas} role="img" tabIndex={0}
+      aria-label="Neural network. Drag the background or use arrow keys to pan. Scroll or press plus and minus to zoom."
+      style={{ cursor: navigation.panning ? 'grabbing' : hover ? 'pointer' : 'grab' }}
+      onPointerDown={event => navigation.begin(event)}
+      onKeyDown={event => {
+        const direction = arrowOffsets[event.key]
+        if (direction) {
+          event.preventDefault()
+          navigation.pan({ x: -direction.x * 28, y: -direction.y * 28 })
+        } else if (event.key === '=' || event.key === '+' || event.key === '-') {
+          event.preventDefault()
+          navigation.zoomBy(event.key === '-' ? 1 / 1.2 : 1.2)
+        } else if (event.key === 'Home') { event.preventDefault(); fit() }
       }}
       onPointerLeave={() => setHover('')}
       onClick={event => {
@@ -277,10 +322,20 @@ export function Graph({ net, prediction, neuron, edge, layer, page, setLayer, ch
       const activation = Math.abs(prediction?.activations[node.id] ?? 0)
       const visibleName = node.layer === 1 ? node.id.slice(0, 7) : name
       return <div key={node.id} className="graph-node" data-layer={node.layer}
-        style={{ left: dot.x, top: dot.y, '--node-color': accents[node.layer] } as CSSProperties}>
+        style={{ left: dot.x, top: dot.y, '--node-color': accents[node.layer], '--node-zoom': nodeScale } as CSSProperties}>
         <button type="button" className={'graph-neuron' + (available ? ' graph-destination' : '')}
           aria-label={(available ? 'Connect to ' : 'Select ') + name} aria-pressed={selected}
-          title={available ? 'Connect to ' + name : name}
+          title={available ? 'Connect to ' + name : name + ' (drag to move)'}
+          onPointerDown={event => {
+            if (!linkFrom) navigation.begin(event, { id: node.id, point: dot.world })
+          }}
+          onKeyDown={event => {
+            const direction = arrowOffsets[event.key]
+            if (!direction || linkFrom) return
+            event.preventDefault()
+            const point = worldPoint({ x: dot.x + 12 * direction.x, y: dot.y + 12 * direction.y }, viewport, size)
+            navigation.drop({ id: node.id, point })
+          }}
           onClick={() => {
             if (available) connect(source!.id, node.id)
             else if (!linkFrom) chooseNeuron(node.id)
@@ -293,7 +348,7 @@ export function Graph({ net, prediction, neuron, edge, layer, page, setLayer, ch
           title={'Connect from ' + name + ' (tap or drag)'} aria-label={'Connect from ' + name}
           aria-pressed={source?.id === node.id}
           onPointerDown={event => {
-            if (event.button !== 0) return
+            if (event.button !== 0 || navigation.active()) return
             event.currentTarget.setPointerCapture(event.pointerId)
             dragging.current = { id: node.id, startX: event.clientX, startY: event.clientY }
           }}
@@ -312,8 +367,8 @@ export function Graph({ net, prediction, neuron, edge, layer, page, setLayer, ch
             if (!moved) { setLinkFrom(linkFrom === node.id ? '' : node.id); return }
             const bounds = canvas.current!.getBoundingClientRect()
             const to = positions.find(point => point.node.layer > node.layer
-              && Math.abs(event.clientX - bounds.left - point.x) <= 20
-              && Math.abs(event.clientY - bounds.top - point.y) <= 15)
+              && Math.abs(event.clientX - bounds.left - point.x) <= point.radius + 7
+              && Math.abs(event.clientY - bounds.top - point.y) <= point.radius + 2)
             if (to) connect(node.id, to.id)
           }}
           onPointerCancel={() => { dragging.current = null; setWire(undefined) }}
@@ -322,10 +377,12 @@ export function Graph({ net, prediction, neuron, edge, layer, page, setLayer, ch
         </button>}
       </div>
     })}
-    <div className="graph-tools" aria-label="Graph zoom">
-      <button title="Zoom out" aria-label="Zoom out" onClick={() => setZoom(value => Math.max(0.65, value - 0.15))}><Minus size={15} /></button>
-      <button title="Fit graph" aria-label="Fit graph" onClick={() => setZoom(1)}><Focus size={15} /></button>
-      <button title="Zoom in" aria-label="Zoom in" onClick={() => setZoom(value => Math.min(1.6, value + 0.15))}><Plus size={15} /></button>
+    <div className="graph-tools" aria-label="Graph view controls">
+      <button title="Reset layout" aria-label="Reset layout" onClick={navigation.reset}><RotateCcw size={14} /></button>
+      <button title="Zoom out" aria-label="Zoom out" onClick={() => navigation.zoomBy(1 / 1.2)}><Minus size={15} /></button>
+      <span className="graph-zoom-level" aria-label="Zoom level">{Math.round(zoom * 100)}%</span>
+      <button title="Zoom in" aria-label="Zoom in" onClick={() => navigation.zoomBy(1.2)}><Plus size={15} /></button>
+      <button title="Fit graph" aria-label="Fit graph" onClick={fit}><Focus size={15} /></button>
     </div>
   </div>
 }

@@ -472,14 +472,14 @@ function App() {
             <section className="panel network-panel" aria-labelledby="network-title">
               <div className="network-heading">
                 <div className="panel-heading"><div className="section-icon"><NetworkIcon size={18} /></div>
-                  <div><h2 id="network-title">Neural network</h2><p>Click a neuron or wire to edit it. Tap or drag a plus handle to connect.</p></div>
+                  <div><h2 id="network-title">Neural network</h2><p>Drag neurons to arrange them. Drag the background to pan and scroll or pinch to zoom.</p></div>
                 </div>
                 <button className="secondary guide-button" disabled={!prediction || !!tutorial} onClick={guide}><BookOpen size={15} /> Guided edit</button>
               </div>
               <div className="canvas-shell">
                 <div className="canvas-top"><span><span className="status-dot" />{layer === null ? 'Network overview' : LAYER_NAMES[layer] + ' detail'}</span>
                   <span><span className="graph-count">{net.edges.length.toLocaleString()}</span> connections</span></div>
-                <Graph net={net} prediction={prediction} neuron={neuronId} edge={edgeId} layer={layer} page={page}
+                <Graph key={activeId + '/' + skill} layoutKey={'ai-brain-layout-v1/' + activeId + '/' + skill} net={net} prediction={prediction} neuron={neuronId} edge={edgeId} layer={layer} page={page}
                   setLayer={showLayer} chooseNeuron={chooseNeuron} chooseEdge={selectGraphEdge}
                   editable={!trainingTutorial && !drawingTutorial} linkFrom={linkSource?.id ?? ''} setLinkFrom={id => {
                     setConnectFrom(''); setConnectTo(''); setLinkFrom(id)

@@ -326,3 +326,15 @@ dialog::backdrop { background: #14291db3; }
   .graph-node-label { max-width: 67px; }
   .graph-port { border-radius: 5px; }
 }
+
+.graph-surface { user-select: none; touch-action: none; }
+.graph-surface canvas:focus-visible { outline: 2px solid #d5f3dc; outline-offset: -3px; }
+.graph-node { transform: translate(-50%, -50%) scale(var(--node-zoom, 1)); }
+.graph-neuron { cursor: grab; }
+.graph-destination { cursor: crosshair; }
+.graph-neuron:active, .graph-panning { cursor: grabbing; }
+.graph-tools {
+  align-items: center; padding: 3px; border-radius: 8px; background: #142429ed;
+  border: 1px solid #385153; z-index: 2;
+}
+.graph-zoom-level { color: #d9e9e3; text-align: center; min-width: 36px; font: 700 10px var(--mono); }

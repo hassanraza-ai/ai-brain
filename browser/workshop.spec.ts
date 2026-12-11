@@ -348,8 +348,14 @@ test('graph handles drag a new wire and clicking it opens the inline editor', as
   await expect(graphEditor.getByRole('spinbutton', { name: 'Weight' })).toHaveValue('4')
 
   await page.getByRole('button', { name: 'Select Input A', exact: true }).click()
-  const source = await center('Select Input A')
+  const originalSource = await center('Select Input A')
   const destination = await center('Select True')
+  await page.mouse.move(originalSource.x, originalSource.y)
+  await page.mouse.down()
+  await page.mouse.move(destination.x + 64, destination.y + 62, { steps: 12 })
+  await page.mouse.up()
+  const source = await center('Select Input A')
+  expect(source.x).toBeGreaterThan(destination.x)
   const t = 0.34
   const x = source.x + (destination.x - source.x) * (3 * t - 3 * t ** 2 + 2 * t ** 3) / 2
   const y = source.y + (destination.y - source.y) * t ** 2 * (3 - 2 * t)
@@ -366,4 +372,90 @@ test('graph handles drag a new wire and clicking it opens the inline editor', as
   await expect(page.locator('.canvas-caption')).toHaveText('33 hidden')
   await graphEditor.getByRole('button', { name: 'Remove neuron' }).click()
   await expect(page.locator('.canvas-caption')).toHaveText('32 hidden')
+})
+
+test('the graph remembers dragged neurons and its viewport per workspace', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await open(page)
+  const graph = page.locator('.graph-surface')
+  const canvas = graph.locator('canvas')
+  const neuron = graph.getByRole('button', { name: 'Select Neuron 0', exact: true })
+  await canvas.scrollIntoViewIfNeeded()
+  const position = () => neuron.evaluate(button => {
+    const node = button.getBoundingClientRect()
+    const frame = button.closest('.graph-surface')!.getBoundingClientRect()
+    return { x: Math.round(node.x + node.width / 2 - frame.x), y: Math.round(node.y + node.height / 2 - frame.y) }
+  })
+  const drag = async (x: number, y: number, dx: number, dy: number) => {
+    const bounds = (await canvas.boundingBox())!
+    await page.mouse.move(bounds.x + x, bounds.y + y)
+    await page.mouse.down()
+    await page.mouse.move(bounds.x + x + dx, bounds.y + y + dy, { steps: 8 })
+    await page.mouse.up()
+  }
+  const initial = await position()
+  await drag(initial.x, initial.y, 61, 43)
+  await expect.poll(position).toEqual({ x: initial.x + 61, y: initial.y + 43 })
+  await expect(neuron).toHaveAttribute('aria-pressed', 'false')
+
+  await drag(40, 50, 34, 25)
+  await expect.poll(position).toEqual({ x: initial.x + 95, y: initial.y + 68 })
+  const anchor = await position()
+  const bounds = (await canvas.boundingBox())!
+  await page.mouse.move(bounds.x + anchor.x, bounds.y + anchor.y)
+  await page.mouse.wheel(0, -96)
+  await expect(graph.getByLabel('Zoom level')).not.toHaveText('100%')
+  await expect.poll(position).toEqual(anchor)
+  const zoomed = await graph.getByLabel('Zoom level').innerText()
+
+  await page.getByRole('button', { name: 'Numeric patterns', exact: true }).click()
+  await expect(graph.getByLabel('Zoom level')).toHaveText('100%')
+  await page.getByRole('button', { name: 'Drawing', exact: true }).click()
+  await expect(graph.getByLabel('Zoom level')).toHaveText(zoomed)
+  await expect.poll(position).toEqual(anchor)
+
+  await page.getByRole('button', { name: 'Brain settings' }).click()
+  await page.getByRole('button', { name: 'New starter brain' }).click()
+  await expect(graph.getByLabel('Zoom level')).toHaveText('100%')
+  await expect.poll(position).toEqual(initial)
+  await page.getByRole('button', { name: 'Brain settings' }).click()
+  await page.getByRole('combobox', { name: 'Saved brains' }).selectOption({ label: 'My brain · 32 hidden' })
+  await expect(graph.getByLabel('Zoom level')).toHaveText(zoomed)
+  await expect.poll(position).toEqual(anchor)
+  await page.reload()
+  await expect(graph.getByLabel('Zoom level')).toHaveText(zoomed)
+  await expect.poll(position).toEqual(anchor)
+
+  await graph.getByRole('button', { name: 'Fit graph' }).click()
+  await expect(graph.getByLabel('Zoom level')).toHaveText('100%')
+  await expect.poll(position).toEqual({ x: initial.x + 61, y: initial.y + 43 })
+  await neuron.press('ArrowRight')
+  await expect.poll(position).toEqual({ x: initial.x + 73, y: initial.y + 43 })
+  await graph.getByRole('button', { name: 'Reset layout' }).click()
+  await expect.poll(position).toEqual(initial)
+  await page.reload()
+  await expect.poll(position).toEqual(initial)
+})
+
+test('the graph supports touch pinch and keeps the selected zoom after reload', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+    baseURL: process.env.AI_BRAIN_URL || 'http://localhost:4173/' })
+  try {
+    const page = await context.newPage()
+    await open(page)
+    const graph = page.locator('.graph-surface')
+    const canvas = graph.locator('canvas')
+    await canvas.scrollIntoViewIfNeeded()
+    const box = (await canvas.boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + 42
+    const cdp = await context.newCDPSession(page)
+    const fingers = (span: number) => [{ x: x - span, y, id: 1 }, { x: x + span, y, id: 2 }]
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: fingers(38) })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: fingers(54) })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await expect(graph.getByLabel('Zoom level')).toHaveText('142%')
+    await page.reload()
+    await expect(graph.getByLabel('Zoom level')).toHaveText('142%')
+  } finally { await context.close() }
 })

@@ -19,6 +19,8 @@ Select **Tutorials** on the home screen to choose a walkthrough. Each uses a 32-
 
 Click a neuron to inspect its activation or click a wire to edit, freeze, or delete it. Drag a plus handle to a destination, or tap the plus and then a highlighted neuron, to add a forward connection. Use **Overview** for a layer summary. **Guided edit** pins a prediction and selects a contributing weight. **Undo edit** restores the previous graph and weights.
 
+Drag a neuron to place it, and drag the background to pan. Use the wheel, pinch, or zoom buttons to zoom. With the canvas focused, the arrow keys pan. With a neuron focused, they move that neuron. AI Brain remembers the node positions and view in the current browser for each saved brain and workspace. **Fit graph** recenters the view. **Reset layout** restores the default arrangement.
+
 ## Local brains and capacity
 
 The training worker benchmarks candidate networks of 32, 128, 512, and 2,048 hidden neurons. It uses measured inference and training times and an estimated 64 MiB runtime allocation budget. Device capacity controls the initial size of new brains. Each tier reserves a small number of additional hidden neurons for hand editing.
