@@ -100,7 +100,7 @@ test('CSV trains under a device-sized brain and settings export and reopen it', 
   await expect(page.getByRole('spinbutton', { name: 'Value' })).toBeVisible()
 })
 
-test('interrupted training resumes from a complete IndexedDB checkpoint', async ({ page }) => {
+test('interrupted training resumes from a complete IndexedDB checkpoint', async ({ page, context }) => {
   await open(page)
   await page.getByRole('button', { name: 'Numeric patterns' }).click()
   await page.getByRole('button', { name: 'Untrained XOR' }).click()
@@ -112,10 +112,12 @@ test('interrupted training resumes from a complete IndexedDB checkpoint', async 
     return saved
   }, { intervals: [15, 25, 40] }).toBeGreaterThan(0)
   if (saved >= 200) throw new Error('Training finished before the interruption.')
-  await page.reload()
-  await expect(page.getByRole('button', { name: 'Guided edit' })).toBeEnabled()
-  await page.getByRole('button', { name: 'Numeric patterns' }).click()
-  const info = await page.getByText(/batches completed/).innerText()
+  // Closing the tab terminates its worker immediately. Reload can keep it alive until the next response.
+  await page.close()
+  const reopened = await context.newPage()
+  await open(reopened)
+  await reopened.getByRole('button', { name: 'Numeric patterns' }).click()
+  const info = await reopened.getByText(/batches completed/).innerText()
   const recovered = Number(info.match(/(\d+) batches completed/)?.[1])
   expect(recovered).toBeGreaterThanOrEqual(saved)
   expect(recovered).toBeLessThan(200)
