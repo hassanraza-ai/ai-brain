@@ -266,3 +266,14 @@ dialog::backdrop { background: #14291db3; }
 .tutorial-row dl div { display: flex; justify-content: space-between; gap: 6px; }
 .tutorial-row dt { color: #47554a; }
 .tutorial-row dd { font-weight: 700; margin: 0; }
+
+.tutorial-picker { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.tutorial-choice {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 11px;
+  width: 100%; text-align: left; color: var(--ink); background: #fffdf7; border: 1px solid var(--line);
+  padding: 10px; border-radius: 8px;
+}
+.tutorial-choice:hover { background: #edf2e8; border-color: #cbd9c9; }
+.tutorial-choice strong { display: block; font-size: 15px; line-height: 1.3; }
+.tutorial-choice strong + span { display: block; margin-top: 3px; color: #47554a; font-size: 13px; line-height: 1.4; }
+.tutorial-choice > svg { color: #4b6452; }

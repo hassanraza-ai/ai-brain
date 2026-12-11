@@ -17,11 +17,12 @@ import type { TutorialProgress } from './Tutorial.tsx'
 import './style.css'
 
 const COPY = {
-  drawing: { tab: 'Drawing', tutorial: 'Quick tutorial', heading: 'Drawing recognition', instructions: 'Draw a shape, then teach the brain what it is.', icon: Shapes },
-  numeric: { tab: 'Numeric patterns', tutorial: 'Numeric tutorial', heading: 'Numeric patterns', instructions: 'Try an XOR input or train on your own dataset.', icon: Binary },
-  agent: { tab: 'Agent playground', tutorial: 'Agent tutorial', heading: 'Agent playground', instructions: 'Show the agent how to move through the grid.', icon: Route },
+  drawing: { tab: 'Drawing', tutorial: 'Teach a shape, rewire a connection, and compare predictions.', heading: 'Drawing recognition', instructions: 'Draw a shape, then teach the brain what it is.', icon: Shapes },
+  numeric: { tab: 'Numeric patterns', tutorial: 'Train on a sample CSV and compare predictions on held-out rows.', heading: 'Numeric patterns', instructions: 'Try an XOR input or train on your own dataset.', icon: Binary },
+  agent: { tab: 'Agent playground', tutorial: 'Teach the agent a route and replay it before and after training.', heading: 'Agent playground', instructions: 'Show the agent how to move through the grid.', icon: Route },
 }
 const cacheKey = 'ai-brain-capacity-v1'
+const dialogTitles = { tutorials: 'Tutorials', help: 'Using AI Brain', settings: 'Brain settings' }
 type TutorialSession = TutorialProgress | (
   { originalId: string; originalSkill: Skill } & ({ step: 'agent' } | { step: 'numeric' })
 )
@@ -51,8 +52,7 @@ function App() {
   const [newCapacity, setNewCapacity] = useState<Tier>(32)
   const [fatal, setFatal] = useState('')
   const [notice, setNotice] = useState('')
-  const [settings, setSettings] = useState(false)
-  const [help, setHelp] = useState(false)
+  const [openDialog, setOpenDialog] = useState<keyof typeof dialogTitles>()
   const [training, setTraining] = useState<Training>()
   const [teaching, setTeaching] = useState(false)
   const [input, setInput] = useState<number[]>([])
@@ -169,9 +169,9 @@ function App() {
     } else setWeight(selectedEdge ? String(Number(selectedEdge.weight.toFixed(6))) : '')
   }, [selectedEdge?.id, selectedEdge?.weight])
   useEffect(() => {
-    if (dialog.current && (settings || help) && !dialog.current.open) dialog.current.showModal()
-    if (dialog.current?.open && !settings && !help) dialog.current.close()
-  }, [settings, help])
+    if (openDialog && dialog.current && !dialog.current.open) dialog.current.showModal()
+    if (!openDialog && dialog.current?.open) dialog.current.close()
+  }, [openDialog])
 
   function switchSkill(next: Skill) {
     if (next === skill) return
@@ -226,13 +226,15 @@ function App() {
     if (window.matchMedia('(max-width: 850px)').matches) inspector.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
-  async function startTutorial() {
+  async function startTutorial(lesson: Skill) {
     if (!activeId || tutorialBusy || running || teaching) return
+    setOpenDialog(undefined)
     setTutorialBusy(true)
     setNotice('')
     try {
-      await send<'tutorial'>({ type: 'tutorial', skill })
-      setTutorial({ originalId: activeId, originalSkill: skill, step: skill === 'drawing' ? 'teach' : skill })
+      await send<'tutorial'>({ type: 'tutorial', skill: lesson })
+      switchSkill(lesson)
+      setTutorial({ originalId: activeId, originalSkill: skill, step: lesson === 'drawing' ? 'teach' : lesson })
     } catch (error) { report(message(error)) }
     finally { setTutorialBusy(false) }
   }
@@ -323,14 +325,14 @@ function App() {
       if (source.size > FILE_LIMIT) throw new Error('Use a brain file smaller than ' + FILE_LIMIT / 1024 ** 2 + ' MiB.')
       const data: Brain = JSON.parse(await source.text())
       await send<'import'>({ type: 'import', data, name: source.name.replace(/\.brain\.json$/i, '') })
-      setSettings(false)
+      setOpenDialog(undefined)
     } catch (error) { report(message(error)) }
   }
 
   const prefs = <>
     <label className="field-label">Saved brains
       <select value={view?.active.id ?? ''} onChange={event => {
-        void perform({ type: 'open', id: event.target.value }); setSettings(false)
+        void perform({ type: 'open', id: event.target.value }); setOpenDialog(undefined)
       }}>{view?.slots.map(slot => <option value={slot.id} key={slot.id}>{slot.name} · {slot.capacity} hidden</option>)}</select>
     </label>
     <label className="field-label">New brain capacity
@@ -340,7 +342,7 @@ function App() {
     </label>
     <div className="form-line">
       <button className="primary" disabled={!!calibration} onClick={() => {
-        void perform({ type: 'new', capacity: newCapacity }); setSettings(false)
+        void perform({ type: 'new', capacity: newCapacity }); setOpenDialog(undefined)
       }}><Plus size={16} /> New starter brain</button>
       {calibration ? <button className="secondary" onClick={() => void perform({ type: 'cancelCalibration' })}>Skip calibration</button>
         : <button className="secondary" onClick={() => void perform({ type: 'calibrate' })}>Recalibrate</button>}
@@ -358,8 +360,8 @@ function App() {
         <a className="wordmark" href="./" aria-label="AI Brain home"><span className="mark"><BrainCircuit size={23} /></span><span>AI<span className="wordmark-space"> </span>Brain</span></a>
         <div className="top-actions">
           <span className="save-state" role="status"><span className={view?.saved ? 'status-dot' : 'status-dot pending'} />{view?.saved ? 'Saved on this device' : view ? 'Session only' : 'Starting'}</span>
-          <button className="icon-button" title="How to use AI Brain" aria-label="How to use AI Brain" onClick={() => setHelp(true)}><CircleHelp size={19} /></button>
-          <button className="secondary settings-button" disabled={!view || !!tutorial || tutorialBusy} onClick={() => setSettings(true)}><Settings2 size={17} /><span>Brain settings</span></button>
+          <button className="icon-button" title="How to use AI Brain" aria-label="How to use AI Brain" onClick={() => setOpenDialog('help')}><CircleHelp size={19} /></button>
+          <button className="secondary settings-button" disabled={!view || !!tutorial || tutorialBusy} onClick={() => setOpenDialog('settings')}><Settings2 size={17} /><span>Brain settings</span></button>
         </div>
       </div>
     </header>
@@ -372,8 +374,10 @@ function App() {
           <p>Teach a neural network, trace its decisions, and rewire it yourself.</p>
         </div>
         {view && <div className="intro-tools">
-          {!tutorial && <button ref={tutorialButton} className="secondary tutorial-launch" disabled={!!fatal || running || teaching || tutorialBusy}
-            onClick={() => void startTutorial()}><BookOpen size={16} /> {tutorialBusy ? 'Preparing…' : COPY[skill].tutorial}</button>}
+          {!tutorial && <button ref={tutorialButton} className="secondary tutorial-launch" aria-haspopup="dialog"
+            disabled={!!fatal || running || teaching || tutorialBusy} onClick={() => setOpenDialog('tutorials')}>
+            <BookOpen size={16} /> {tutorialBusy ? 'Preparing…' : 'Tutorials'}
+          </button>}
           <div className="device-readout"><Activity size={17} /><div><strong>{view.capacity.toLocaleString()} neurons</strong><span>Device capacity per skill</span></div></div>
         </div>}
       </section>
@@ -553,13 +557,30 @@ function App() {
     <input ref={file} type="file" hidden accept=".json,application/json" onChange={event => {
       const source = event.target.files?.[0]; event.target.value = ''; void importBrain(source)
     }} />
-    <dialog ref={dialog} aria-labelledby="dialog-title" onClose={() => { setHelp(false); setSettings(false) }}>
-      <div className="dialog-title"><h2 id="dialog-title">{help ? 'Using AI Brain' : 'Brain settings'}</h2>
-        <button className="icon-button" aria-label="Close dialog" onClick={() => { setSettings(false); setHelp(false) }}><X size={20} /></button></div>
-      {help ? <div className="help-body"><p><strong>Teach.</strong> Draw and label an example, import a numeric dataset, or record moves in the agent grid.</p>
+    <dialog ref={dialog} aria-labelledby="dialog-title" onClose={() => setOpenDialog(undefined)}>
+      <div className="dialog-title"><h2 id="dialog-title">{openDialog && dialogTitles[openDialog]}</h2>
+        <button className="icon-button" aria-label="Close dialog" onClick={() => setOpenDialog(undefined)}><X size={20} /></button></div>
+      {openDialog === 'tutorials' && <ul className="tutorial-picker">
+        {SKILLS.map(lesson => {
+          const { icon: Icon, tab, tutorial: description } = COPY[lesson]
+          return <li key={lesson}>
+            <button className="tutorial-choice" aria-labelledby={lesson + '-tutorial-title'}
+              aria-describedby={lesson + '-tutorial-description'} onClick={() => void startTutorial(lesson)}>
+              <span className="section-icon"><Icon size={18} aria-hidden="true" /></span>
+              <span>
+                <strong id={lesson + '-tutorial-title'}>{tab}</strong>
+                <span id={lesson + '-tutorial-description'}>{description}</span>
+              </span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          </li>
+        })}
+      </ul>}
+      {openDialog === 'help' && <div className="help-body"><p><strong>Teach.</strong> Draw and label an example, import a numeric dataset, or record moves in the agent grid.</p>
         <p><strong>Inspect.</strong> Open a graph layer and select a neuron to see its activation and incoming contributions.</p>
         <p><strong>Rewire.</strong> Pin a prediction with Guided edit or Compare, then change a weight. Add forward connections from the inspector.</p>
-        <p><strong>Save.</strong> Your browser keeps checkpoints. Export a brain file from the settings to take it to another device.</p></div> : prefs}
+        <p><strong>Save.</strong> Your browser keeps checkpoints. Export a brain file from the settings to take it to another device.</p></div>}
+      {openDialog === 'settings' && prefs}
     </dialog>
   </>
 }

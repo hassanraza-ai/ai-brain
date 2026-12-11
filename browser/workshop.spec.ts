@@ -6,6 +6,11 @@ const open = async (page: Page, tier = 32) => {
   await page.goto('./')
   await expect(page.getByRole('button', { name: 'Guided edit' })).toBeEnabled()
 }
+const chooseTutorial = async (page: Page, name: string) => {
+  await page.getByRole('button', { name: 'Tutorials', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Tutorials' }).getByRole('button', { name, exact: true }).click()
+}
+
 const score = '.scores .score-row.leading strong'
 
 test('desktop teaches drawing, edits the real graph, undoes, and reloads checkpoints', async ({ page }) => {
@@ -155,7 +160,7 @@ test('the tutorial teaches a shape, adds a real connection, and compares the pin
   await page.getByRole('textbox', { name: 'New drawing label' }).fill('My original label')
   await page.getByRole('button', { name: 'Add drawing label' }).click()
   await expect(page.getByRole('combobox', { name: 'Correct label' })).toHaveValue('3')
-  await page.getByRole('button', { name: 'Quick tutorial' }).click()
+  await chooseTutorial(page, 'Drawing')
   await expect(page.getByRole('heading', { name: 'Teach a new shape' })).toBeVisible()
   await expect(page.locator('.canvas-caption')).toHaveText('32 hidden')
   await expect(page.getByRole('option', { name: 'My original label' })).toHaveCount(0)
@@ -195,7 +200,7 @@ test('the agent tutorial trains on my route and replays the same map before and 
   await open(page, 128)
   await page.getByRole('button', { name: 'Agent playground' }).click()
   await expect(page.getByText(/1,965 training examples/)).toBeVisible()
-  await page.getByRole('button', { name: 'Agent tutorial' }).click()
+  await chooseTutorial(page, 'Agent playground')
   await expect(page.getByRole('heading', { name: 'Watch the untrained agent' })).toBeVisible()
   await expect(page.getByText(/0 training examples · 0 held out · 0 batches completed/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Up', exact: true })).toBeDisabled()
@@ -249,7 +254,7 @@ test('the numeric tutorial compares the same held-out CSV rows before and after 
   await page.getByRole('button', { name: 'Load dataset' }).click()
   await expect(page.getByRole('spinbutton', { name: 'Original value' })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Numeric tutorial' }).click()
+  await chooseTutorial(page, 'Numeric patterns')
   await expect(page.getByRole('heading', { name: 'Load a sample CSV' })).toBeVisible()
   await expect(page.getByText(/0 training examples · 0 held out · 0 batches completed/)).toBeVisible()
   await page.getByText('Preview greenhouse.csv').click()
@@ -284,4 +289,35 @@ test('the numeric tutorial compares the same held-out CSV rows before and after 
   await page.getByRole('combobox', { name: 'Saved brains' }).selectOption({ label: 'Numeric tutorial practice · 32 hidden' })
   await expect(page.getByRole('spinbutton', { name: 'Stem height (cm)' })).toBeVisible()
   await expect(page.getByText(/20 training examples · 4 held out · 120 batches completed/)).toBeVisible()
+})
+
+test('the home Tutorials button offers all lessons and restores the original workspace', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await open(page, 128)
+  const launcher = page.getByRole('button', { name: 'Tutorials', exact: true })
+  const picker = page.getByRole('dialog', { name: 'Tutorials' })
+  await launcher.press('Enter')
+  await expect(picker).toBeVisible()
+  await expect(picker.getByRole('listitem')).toHaveCount(3)
+  for (const name of ['Drawing', 'Numeric patterns', 'Agent playground']) {
+    await expect(picker.getByRole('button', { name, exact: true })).toBeVisible()
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await page.keyboard.press('Escape')
+  await expect(picker).toBeHidden()
+  await expect(launcher).toBeFocused()
+
+  for (const [workspace, title] of [
+    ['Numeric patterns', 'Load a sample CSV'],
+    ['Agent playground', 'Watch the untrained agent'],
+  ]) {
+    await chooseTutorial(page, workspace)
+    await expect(page.getByRole('heading', { name: title })).toBeVisible()
+    await expect(page.getByRole('navigation', { name: 'Learning workspaces' }).getByRole('button', { name: workspace }))
+      .toHaveAttribute('aria-current', 'page')
+    await page.getByRole('button', { name: 'Exit tutorial' }).click()
+    await expect(page.getByRole('button', { name: 'Drawing', exact: true })).toHaveAttribute('aria-current', 'page')
+    await expect(page.locator('.canvas-caption')).toHaveText('128 hidden')
+    await expect(launcher).toBeFocused()
+  }
 })

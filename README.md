@@ -2,13 +2,14 @@
 
 Teach a browser-based neural network, inspect its activations, and edit the connections that compute its predictions. [Open AI Brain on GitHub Pages](https://hassanraza-ai.github.io/ai-brain/).
 
-## Quick tutorial
+## Tutorials
 
-Select **Quick tutorial** to train a new shape, add a connection, and compare the scores for the same drawing before and after rewiring. The walkthrough uses a 32-neuron practice brain. Finish or exit to return to your original brain. You can reopen **Tutorial practice** from Brain settings.
+Select **Tutorials** on the home screen to choose a walkthrough. Each uses a 32-neuron practice brain. Finish or exit to return to your original brain.
 
-In **Agent playground**, select **Agent tutorial** to watch an untrained run, drive the agent to the flag, and train it on your completed route. Compare and replay both runs on the same map. The finished model is available as **Agent tutorial practice** in Brain settings, and its map is **Tutorial route**.
+- **Drawing** teaches a new shape, adds a connection, and compares scores for the same drawing before and after rewiring. Reopen it as **Tutorial practice** in Brain settings.
+- **Agent playground** lets you watch an untrained run, drive the agent to the flag, and train it on your completed route. Compare and replay both runs on the same map. The finished model is available as **Agent tutorial practice** in Brain settings, and its map is **Tutorial route**.
 
-In **Numeric patterns**, select **Numeric tutorial** to load a sample greenhouse CSV and train a practice brain. Compare the predicted group and score for each held-out row and see overall accuracy before and after training. The trained model is available as **Numeric tutorial practice** in Brain settings.
+- **Numeric patterns** lets you load a sample greenhouse CSV and train a practice brain. Compare the predicted group and score for each held-out row and see overall accuracy before and after training. The trained model is available as **Numeric tutorial practice** in Brain settings.
 
 ## Workspaces
 
