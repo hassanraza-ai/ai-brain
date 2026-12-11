@@ -214,6 +214,7 @@ dialog::backdrop { background: #14291db3; }
   .panel-heading p { font-size: 12px; }
   .canvas-shell { margin: 0 6px; }
   .canvas-top, .canvas-bottom { padding-inline: 5px; font-size: 10px; }
+  .graph-tools { top: 4px; bottom: auto; }
   .guide-button { max-width: 97px; padding: 5px; }
   .network-footer { padding-inline: 8px; }
   .canvas-caption { white-space: normal; text-align: right; }

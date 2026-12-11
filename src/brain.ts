@@ -5,7 +5,7 @@ export type Tier = typeof TIERS[number]
 export const MAX_INPUTS = 64
 export const MAX_LABELS = 16
 export const MAX_SAMPLES = 4000
-export const FILE_LIMIT = 24 * 1024 * 1024
+export const FILE_LIMIT = 48 * 1024 * 1024
 export const ENGINE_BUDGET = 64 * 1024 * 1024
 export const PARAM_LIMIT = 16
 

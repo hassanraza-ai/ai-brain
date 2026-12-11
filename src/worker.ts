@@ -4,8 +4,8 @@ import {
 import type { Brain, Network, Sample, Skill, Tier } from './brain.ts'
 import { calibrate, yieldTask } from './calibration.ts'
 import type { Command, Event, Reply, Training } from './protocol.ts'
-import { openStorage, readIndex, readSlot, saveNetwork, saveParameters, saveSlot, write } from './storage.ts'
-import type { Slot } from './storage.ts'
+import { activateSlot, CheckpointConflict, openStorage, pack, readIndex, readSlot, saveCheckpoint } from './storage.ts'
+import type { Revisions, Slot } from './storage.ts'
 import { createXor, networkFromCsv, simulate } from './tasks.ts'
 
 let db: IDBDatabase | undefined
@@ -16,6 +16,9 @@ let deviceLimit: Tier = 32
 let active: Slot
 let slots: Slot[] = []
 let storageError = false
+let persistence = Promise.resolve()
+let revisions: Revisions = {}
+const conflicts = new Set<string>()
 let calibrationRunning = false
 let cancelled = false
 let training: Training | undefined
@@ -29,33 +32,53 @@ const emit = (message: Event | Reply) => self.postMessage(message)
 function publish() {
   emit({ event: 'view', view: { brain, active, slots, capacity, canRun: canRun(brain, deviceLimit),
     undo: { drawing: !!undo.drawing.length, numeric: !!undo.numeric.length, agent: !!undo.agent.length },
-    saved: !!db && !storageError } })
+    saved: !!db && !storageError && !conflicts.has(active.id) } })
 }
 
-async function persist(action: (database: IDBDatabase) => Promise<void>) {
-  if (!db) return
-  try {
-    await action(db)
-    storageError = false
-  } catch {
-    if (!storageError) emit({ event: 'notice', message: 'Local saving failed. Export this brain to keep your changes.' })
-    storageError = true
-  }
+function persist(action: (database: IDBDatabase) => Promise<void>, id = active.id) {
+  const pending = persistence.then(async () => {
+    if (!db || conflicts.has(id)) return
+    try {
+      await action(db)
+      storageError = false
+    } catch (error) {
+      sessionBrains.set(active.id, brain)
+      if (error instanceof CheckpointConflict) {
+        conflicts.add(id)
+        emit({ event: 'notice', message: error.message })
+      } else {
+        if (!storageError) emit({ event: 'notice', message: 'Local saving failed. Export this brain to keep your changes.' })
+        storageError = true
+      }
+    }
+  })
+  persistence = pending
+  return pending
 }
 
-function adopt(model: Brain, slot: Slot) {
+function checkpoint(skill: Skill, net: Network, structure: boolean) {
+  const id = active.id
+  if (!db || conflicts.has(id)) return Promise.resolve()
+  const snapshot = structure ? { network: structuredClone(net) } : { parameters: pack(net) }
+  return persist(async database => {
+    revisions[skill] = await saveCheckpoint(database, id, skill, snapshot, revisions[skill])
+  }, id)
+}
+
+function adopt(model: Brain, slot: Slot, tokens: Revisions = {}) {
   brain = model
   active = slot
   engineCache = {}
   undo = { drawing: [], numeric: [], agent: [] }
-  sessionBrains.set(slot.id, model)
+  revisions = tokens
+  if (!db) sessionBrains.set(slot.id, model)
 }
 
 async function createSlot(model: Brain, name: string) {
   const slot = { id: crypto.randomUUID(), name, starter: model.starter, capacity: model.capacity }
   slots = [...slots, slot]
   adopt(model, slot)
-  await persist(database => saveSlot(database, { slots, active: slot.id }, model))
+  await persist(async database => { slots = (await activateSlot(database, slot, model)).slots })
   publish()
 }
 
@@ -93,9 +116,7 @@ function remember(skill: Skill) {
 
 async function saveChanged(skill: Skill) {
   delete engineCache[skill]
-  const id = active.id
-  const net = brain.networks[skill]
-  await persist(database => saveNetwork(database, id, skill, net))
+  await checkpoint(skill, brain.networks[skill], true)
   publish()
 }
 
@@ -112,7 +133,6 @@ async function train(skill: Skill, total: number, focus?: Sample) {
   const baseline = holdout(initial)
   const before = engine(skill).evaluate(baseline)
   const random = rng(initial.steps + 572)
-  const id = active.id
   const state: Training = { skill, total, step: 0, before, after: before, running: true }
   training = state
   stopTraining = false
@@ -129,7 +149,7 @@ async function train(skill: Skill, total: number, focus?: Sample) {
       runtime.train(batch, focus ? 0.018 : 0.012)
       runtime.sync()
       state.step = step + 1
-      await persist(database => saveParameters(database, id, skill, net))
+      await checkpoint(skill, net, false)
       if (step === 0 || performance.now() - lastReport > 240) {
         state.after = engine(skill).evaluate(baseline.filter(sample => sample.x.length === brain.networks[skill].inputs.length
           && sample.y < brain.networks[skill].labels.length))
@@ -162,7 +182,12 @@ async function handle(cmd: Command): Promise<unknown> {
     const slot = index?.slots.find(item => item.id === index.active)
     if (slot && index && db) {
       slots = index.slots
-      try { adopt(validateBrain(await readSlot(db, slot)), slot); publish(); return } catch {
+      try {
+        const stored = await readSlot(db, slot)
+        adopt(validateBrain(stored.brain), slot, stored.revisions)
+        publish()
+        return
+      } catch {
         emit({ event: 'notice', message: 'The previous checkpoint could not be opened. It is still listed under Saved brains.' })
       }
     }
@@ -179,10 +204,13 @@ async function handle(cmd: Command): Promise<unknown> {
     await haltTraining()
     const slot = slots.find(item => item.id === cmd.id)
     if (!slot) throw new Error('This saved brain is unavailable.')
-    const model = sessionBrains.get(slot.id) ?? (db && validateBrain(await readSlot(db, slot)))
-    if (!model) throw new Error('This saved brain is unavailable.')
-    adopt(model, slot)
-    await persist(database => write(database, [['index', { active: slot.id, slots }]]))
+    const sessionModel = sessionBrains.get(slot.id)
+    if (sessionModel) adopt(sessionModel, slot)
+    else if (db) {
+      const stored = await readSlot(db, slot)
+      adopt(validateBrain(stored.brain), slot, stored.revisions)
+    } else throw new Error('This saved brain is unavailable.')
+    await persist(async database => { slots = (await activateSlot(database, slot)).slots })
     publish()
     return
   }

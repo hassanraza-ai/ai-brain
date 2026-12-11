@@ -228,7 +228,7 @@ function App() {
   async function importBrain(source?: File) {
     if (!source) return
     try {
-      if (source.size > FILE_LIMIT) throw new Error('Use a brain file smaller than 24 MiB.')
+      if (source.size > FILE_LIMIT) throw new Error('Use a brain file smaller than ' + FILE_LIMIT / 1024 ** 2 + ' MiB.')
       const data: Brain = JSON.parse(await source.text())
       await send<'import'>({ type: 'import', data, name: source.name.replace(/\.brain\.json$/i, '') })
       setSettings(false)

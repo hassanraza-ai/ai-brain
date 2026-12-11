@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs'
-import { createNetwork, Engine, rng, validateBrain } from '../src/brain.ts'
+import { countHidden, createNetwork, Engine, rng, SKILLS, validateBrain } from '../src/brain.ts'
 import type { Brain, Network } from '../src/brain.ts'
 import { AGENT_INPUTS, agentExamples, createXor, DIRECTIONS, DRAW_INPUTS, DRAW_LABELS, drawingExamples, MAPS, simulate } from '../src/tasks.ts'
 
@@ -32,6 +32,11 @@ function createStarter(): Brain {
 
 const brain = validateBrain(review ? JSON.parse(readFileSync(candidatePath, 'utf8')) : createStarter())
 const { drawing, numeric, agent } = brain.networks
+if (brain.capacity !== 32 || SKILLS.some(skill => countHidden(brain.networks[skill]) > 32)
+  || drawing.labels.join('|') !== DRAW_LABELS.join('|') || numeric.labels.join('|') !== 'False|True'
+  || numeric.inputs.length !== 2 || numeric.normalization) {
+  throw new Error('The starter must use the base tier, original shape labels, and the XOR numeric task.')
+}
 const accuracy = new Engine(drawing).evaluate(drawingExamples(90001, 36, true)).accuracy
 const xor = new Engine(numeric).evaluate(createXor(32).examples).accuracy
 const reports = MAPS.map(map => {

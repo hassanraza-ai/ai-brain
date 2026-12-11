@@ -13,8 +13,8 @@ type GraphProps = {
   chooseNeuron: (id: string) => void
   chooseEdge: (id: string) => void
 }
-type Dot = { id: string; x: number; y: number; radius: number; layer?: number }
-type Line = { id: string; x: number; y: number }
+type Dot = { id: string; x: number; y: number; radius: number; height?: number; layer?: number }
+type Line = { id: string; from: Dot; to: Dot }
 
 export const LAYER_NAMES = ['Inputs', 'Hidden', 'Outputs']
 export const PAGE = 8
@@ -128,7 +128,7 @@ export function Graph({ net, prediction, neuron, edge, layer, page, setLayer, ch
         ctx.font = '10px monospace'
         ctx.fillStyle = '#a2bcaa'
         ctx.fillText('mean |a| ' + activity.toFixed(2), x, yAt(midY + 116))
-        dots.push({ id: String(i), x, y: midY, radius: Math.max(radius, 38), layer: i })
+        dots.push({ id: String(i), x, y: midY, radius: Math.max(radius, 38), height: 76 * zoom, layer: i })
       })
     } else {
       const selected = net.edges.find(link => link.id === edge)
@@ -164,7 +164,7 @@ export function Graph({ net, prediction, neuron, edge, layer, page, setLayer, ch
         curve(ctx, a, b)
         const x = (a.x + b.x) / 2
         const y = (a.y + b.y) / 2
-        lines.push({ id: link.id, x, y })
+        lines.push({ id: link.id, from: a, to: b })
         if (chosen) {
           ctx.fillStyle = '#fdf4e5'
           ctx.beginPath()
@@ -194,8 +194,27 @@ export function Graph({ net, prediction, neuron, edge, layer, page, setLayer, ch
     const bounds = canvas.current!.getBoundingClientRect()
     const x = clientX - bounds.left
     const y = clientY - bounds.top
-    const dot = hit.current.dots.find(point => Math.hypot(x - point.x, y - point.y) < point.radius)
-    const line = dot ? undefined : [...hit.current.lines].reverse().find(point => Math.hypot(x - point.x, y - point.y) < 9)
+    const dot = hit.current.dots.find(point =>
+      ((x - point.x) / point.radius) ** 2 + ((y - point.y) / (point.height ?? point.radius)) ** 2 < 1)
+    let line: Line | undefined
+    let best = 64
+    if (!dot) for (const candidate of hit.current.lines) {
+      const { from, to } = candidate
+      if (x < from.x - 8 || x > to.x + 8 || y < Math.min(from.y, to.y) - 8 || y > Math.max(from.y, to.y) + 8) continue
+      let left = 0
+      let right = 1
+      // The curve moves monotonically between columns, so find its height at the pointer's x.
+      for (let i = 0; i < 10; i++) {
+        const t = (left + right) / 2
+        const fraction = (3 * t - 3 * t * t + 2 * t ** 3) / 2
+        if (from.x + (to.x - from.x) * fraction < x) left = t
+        else right = t
+      }
+      const t = (left + right) / 2
+      const curveY = from.y + (to.y - from.y) * t * t * (3 - 2 * t)
+      const distance = (y - curveY) ** 2
+      if (distance <= best) { best = distance; line = candidate }
+    }
     return { dot, line }
   }
 

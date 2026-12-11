@@ -34,13 +34,26 @@ export async function openStorage() {
   })
 }
 
-export function write(db: IDBDatabase, values: [string, unknown][]) {
-  return new Promise<void>((resolve, reject) => {
+type Store = IDBObjectStore
+
+function commit<T>(db: IDBDatabase, change: (store: Store, complete: (result: T) => void,
+  abort: (error: Error) => void) => void) {
+  return new Promise<T>((resolve, reject) => {
     const transaction = db.transaction('checkpoints', 'readwrite')
-    for (const [key, value] of values) transaction.objectStore('checkpoints').put(value, key)
-    transaction.oncomplete = () => resolve()
-    transaction.onabort = () => reject(transaction.error)
+    let result: T
+    transaction.oncomplete = () => resolve(result)
+    transaction.onabort = () => reject(transaction.error ?? new Error('Checkpoint cancelled.'))
+    change(transaction.objectStore('checkpoints'), value => { result = value }, error => {
+      reject(error)
+      transaction.abort()
+    })
   })
+}
+
+export class CheckpointConflict extends Error {
+  constructor() {
+    super('Another tab saved changes to this brain. This tab will keep its copy in memory. Export it to preserve your changes.')
+  }
 }
 
 function readMany(db: IDBDatabase, keys: string[]) {
@@ -54,29 +67,53 @@ function readMany(db: IDBDatabase, keys: string[]) {
 
 const base = (id: string, skill: Skill) => id + '/' + skill
 const params = (id: string, skill: Skill) => base(id, skill) + '/parameters'
+const token = (id: string, skill: Skill) => base(id, skill) + '/token'
+
+export type Revisions = Partial<Record<Skill, string>>
 
 export async function readIndex(db: IDBDatabase) {
   return (await readMany(db, ['index']))[0] as Index | undefined
 }
 
-export async function readSlot(db: IDBDatabase, slot: Slot): Promise<Brain> {
-  const values = await readMany(db, SKILLS.flatMap(skill => [base(slot.id, skill), params(slot.id, skill)]))
+export async function readSlot(db: IDBDatabase, slot: Slot) {
+  const values = await readMany(db, SKILLS.flatMap(skill => [base(slot.id, skill), params(slot.id, skill), token(slot.id, skill)]))
   const networks = Object.fromEntries(SKILLS.map((skill, index) => [skill,
-    restore(values[index * 2] as Network, values[index * 2 + 1] as Parameters),
+    restore(values[index * 3] as Network, values[index * 3 + 1] as Parameters),
   ])) as Brain['networks']
-  return { format: 1, starter: slot.starter, capacity: slot.capacity, networks }
+  const revisions: Revisions = {}
+  SKILLS.forEach((skill, index) => { revisions[skill] = values[index * 3 + 2] as string | undefined })
+  const brain: Brain = { format: 1, starter: slot.starter, capacity: slot.capacity, networks }
+  return { brain, revisions }
 }
 
-export function saveSlot(db: IDBDatabase, index: Index, brain: Brain) {
-  return write(db, [['index', index], ...SKILLS.flatMap((skill): [string, unknown][] => [
-    [base(index.active, skill), brain.networks[skill]], [params(index.active, skill), null],
-  ])])
+export function activateSlot(db: IDBDatabase, slot: Slot, brain?: Brain) {
+  return commit<Index>(db, (store, complete) => {
+    const request = store.get('index')
+    request.onsuccess = () => {
+      const previous = request.result as Index | undefined
+      const slots = previous?.slots ?? []
+      const index = { active: slot.id, slots: slots.some(item => item.id === slot.id) ? slots : [...slots, slot] }
+      if (brain) for (const skill of SKILLS) store.put(brain.networks[skill], base(slot.id, skill))
+      store.put(index, 'index')
+      complete(index)
+    }
+  })
 }
 
-export function saveNetwork(db: IDBDatabase, id: string, skill: Skill, net: Network) {
-  return write(db, [[base(id, skill), net], [params(id, skill), null]])
-}
+export type Checkpoint = { network: Network } | { parameters: Parameters }
 
-export function saveParameters(db: IDBDatabase, id: string, skill: Skill, net: Network) {
-  return write(db, [[params(id, skill), pack(net)]])
+export function saveCheckpoint(db: IDBDatabase, id: string, skill: Skill, checkpoint: Checkpoint,
+  previous: string | undefined) {
+  return commit<string>(db, (store, complete, abort) => {
+    const key = token(id, skill)
+    const request = store.get(key)
+    request.onsuccess = () => {
+      if (request.result !== previous) { abort(new CheckpointConflict()); return }
+      const next = crypto.randomUUID()
+      if ('network' in checkpoint) store.put(checkpoint.network, base(id, skill))
+      store.put('parameters' in checkpoint ? checkpoint.parameters : null, params(id, skill))
+      store.put(next, key)
+      complete(next)
+    }
+  })
 }
