@@ -8,6 +8,7 @@ export type Command =
   | { type: 'calibrate' }
   | { type: 'cancelCalibration' }
   | { type: 'new'; capacity: Tier }
+  | { type: 'tutorial' }
   | { type: 'open'; id: string }
   | { type: 'import'; data: unknown; name: string }
   | { type: 'export' }
@@ -38,4 +39,4 @@ export type Event =
   | { event: 'calibrated'; tier: Tier; results: Measurement[] }
   | { event: 'notice'; message: string }
 export type Reply = { id: number; data?: unknown; error?: string }
-export type Result = { predict: Prediction; simulate: Run; export: Brain }
+export type Result = { tutorial: Slot; predict: Prediction; simulate: Run; export: Brain }

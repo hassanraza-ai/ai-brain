@@ -80,6 +80,7 @@ async function createSlot(model: Brain, name: string) {
   adopt(model, slot)
   await persist(async database => { slots = (await activateSlot(database, slot, model)).slots })
   publish()
+  return slot
 }
 
 async function measure() {
@@ -195,6 +196,10 @@ async function handle(cmd: Command): Promise<unknown> {
     return
   }
   if (cmd.type === 'calibrate') { await haltTraining(); await measure(); publish(); return }
+  if (cmd.type === 'tutorial') {
+    await haltTraining()
+    return createSlot(expandBrain(starter, 32), 'Tutorial practice')
+  }
   if (cmd.type === 'new') {
     if (!TIERS.includes(cmd.capacity) || cmd.capacity > capacity) throw new Error('Choose a supported capacity.')
     await haltTraining()

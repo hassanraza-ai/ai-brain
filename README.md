@@ -2,6 +2,10 @@
 
 Teach a browser-based neural network, inspect its activations, and edit the connections that compute its predictions. [Open AI Brain on GitHub Pages](https://hassanraza-ai.github.io/ai-brain/).
 
+## Quick tutorial
+
+Select **Quick tutorial** to train a new shape, add a connection, and compare the scores for the same drawing before and after rewiring. The walkthrough uses a 32-neuron practice brain. Finish or exit to return to your original brain. You can reopen **Tutorial practice** from Brain settings.
+
 ## Workspaces
 
 - **Drawing** recognizes the starter shapes and learns new labels. Draw a shape, choose the correct label, and select **Teach example**. Training uses held-out synthetic shape variants to track recognition of the starter labels.

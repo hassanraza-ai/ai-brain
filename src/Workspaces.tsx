@@ -12,7 +12,7 @@ import type { Csv, Run, Sketch } from './tasks.ts'
 export type Send = <Type extends Command['type']>(cmd: Extract<Command, { type: Type }>)
   => Promise<Type extends keyof Responses ? Responses[Type] : void>
 type Shared = { net: Network; setInput: (input: number[]) => void; send: Send; report: (message: string) => void }
-const score = (value: number) => (100 * value).toFixed(1) + '%'
+export const score = (value: number) => (100 * value).toFixed(1) + '%'
 
 export function Scores({ labels, result, pinned }: { labels: string[]; result?: Prediction; pinned?: number[] }) {
   const leading = result ? winner(result.scores) : -1
@@ -27,7 +27,11 @@ export function Scores({ labels, result, pinned }: { labels: string[]; result?: 
   </div>
 }
 
-export function Drawing({ net, setInput, send, report, teach }: Shared & { teach: (sample: Sample) => Promise<void> }) {
+const zigzag: Sketch = [[{ x: 0.23, y: 0.26 }, { x: 0.70, y: 0.40 }, { x: 0.33, y: 0.57 }, { x: 0.76, y: 0.73 }]]
+
+export function Drawing({ net, setInput, send, report, teach, showTutorialSample, lockTeaching }: Shared & {
+  teach: (sample: Sample) => Promise<void>; showTutorialSample?: boolean; lockTeaching?: boolean
+}) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const pointer = useRef<number | null>(null)
   const [strokes, setStrokes] = useState<Sketch>(() => shape(0, 0, true))
@@ -116,29 +120,37 @@ export function Drawing({ net, setInput, send, report, teach }: Shared & { teach
         <button title="Sample triangle" aria-label="Sample triangle" onClick={() => preset(1)}><Triangle size={16} /></button>
         <button title="Sample square" aria-label="Sample square" onClick={() => preset(2)}><Square size={15} /></button>
       </div>
+      {showTutorialSample && <button className="secondary" onClick={() => {
+        pointCount.current = 0
+        hasPreset.current = true
+        setStrokes(zigzag)
+        const existing = net.labels.findIndex(name => name.toLowerCase() === 'zigzag')
+        if (existing >= 0) setLabel(existing)
+        else setNewLabel('Zigzag')
+      }}>Load zigzag</button>}
       <button className="quiet-button" onClick={() => preset(-1)}><Eraser size={15} /> Clear</button>
     </div>
     <div className="form-line">
       <label className="visually-hidden" htmlFor="drawing-label">Correct label</label>
-      <select id="drawing-label" value={Math.min(label, net.labels.length - 1)} onChange={event => setLabel(Number(event.target.value))}>
+      <select id="drawing-label" disabled={lockTeaching} value={Math.min(label, net.labels.length - 1)} onChange={event => setLabel(Number(event.target.value))}>
         {net.labels.map((name, i) => <option value={i} key={name}>{name}</option>)}
       </select>
-      <button className="primary" onClick={() => {
+      <button className="primary" disabled={lockTeaching} onClick={() => {
         if (!strokes.some(stroke => stroke.length > 1)) { report('Draw a shape before teaching it.'); return }
         void teach({ x: rasterize(strokes), y: Math.min(label, net.labels.length - 1) })
       }}>Teach example</button>
     </div>
     <form className="form-line new-label" onSubmit={async event => {
       event.preventDefault()
-      if (!newLabel.trim()) return
+      if (lockTeaching || !newLabel.trim()) return
       try {
         await send<'edit'>({ type: 'edit', skill: 'drawing', edit: { type: 'addLabel', label: newLabel } })
         setLabel(net.labels.length)
         setNewLabel('')
       } catch (error) { report((error as Error).message) }
     }}>
-      <input value={newLabel} onChange={event => setNewLabel(event.target.value)} maxLength={80} placeholder="New label" aria-label="New drawing label" />
-      <button className="icon-button" aria-label="Add drawing label" title="Add drawing label"><Plus size={16} /></button>
+      <input disabled={lockTeaching} value={newLabel} onChange={event => setNewLabel(event.target.value)} maxLength={80} placeholder="New label" aria-label="New drawing label" />
+      <button className="icon-button" disabled={lockTeaching} aria-label="Add drawing label" title="Add drawing label"><Plus size={16} /></button>
     </form>
   </>
 }

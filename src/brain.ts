@@ -8,6 +8,7 @@ export const MAX_SAMPLES = 4000
 export const FILE_LIMIT = 48 * 1024 * 1024
 export const ENGINE_BUDGET = 64 * 1024 * 1024
 export const PARAM_LIMIT = 16
+export const DEFAULT_CONNECTION_WEIGHT = 0.25
 
 export type Neuron = { id: string; layer: 0 | 1 | 2; bias: number }
 export type Edge = { id: string; from: string; to: string; weight: number; frozen: boolean }
@@ -198,7 +199,7 @@ export function applyEdit(net: Network, edit: Edit, tier: Tier) {
       const from = net.neurons.find(node => node.id === edit.from)
       const to = net.neurons.find(node => node.id === edit.to)
       if (!from || !to || from.layer >= to.layer) throw new Error('Connections must advance toward the outputs.')
-      const connection = edge(from.id, to.id, 0.25)
+      const connection = edge(from.id, to.id, DEFAULT_CONNECTION_WEIGHT)
       if (net.edges.some(item => item.id === connection.id)) throw new Error('These neurons are already connected.')
       if (net.edges.length >= limits(tier)) throw new Error('This brain has reached its connection limit.')
       net.edges.push(connection)

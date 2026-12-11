@@ -5,12 +5,14 @@ import {
   GitBranch, LockKeyhole, Network as NetworkIcon, Pause, Play, Plus, Route, Settings2, Shapes, SlidersHorizontal,
   Undo2, UnlockKeyhole, Upload, X,
 } from 'lucide-react'
-import { FILE_LIMIT, PARAM_LIMIT, SKILLS, TIERS, countHidden, winner } from './brain.ts'
+import { DEFAULT_CONNECTION_WEIGHT, FILE_LIMIT, PARAM_LIMIT, SKILLS, TIERS, countHidden, edgeId as connectionId, winner } from './brain.ts'
 import type { Brain, Edit, Prediction, Sample, Skill, Tier } from './brain.ts'
 import { Graph, labelNeuron, LAYER_NAMES, PAGE } from './Graph.tsx'
 import type { Command, Event as WorkerEvent, Reply, Training, View } from './protocol.ts'
 import { Agent, Drawing, Numeric, Scores } from './Workspaces.tsx'
 import type { Send } from './Workspaces.tsx'
+import { Tutorial } from './Tutorial.tsx'
+import type { TutorialProgress } from './Tutorial.tsx'
 import './style.css'
 
 const COPY = {
@@ -59,6 +61,12 @@ function App() {
   const [connectFrom, setConnectFrom] = useState('')
   const [connectTo, setConnectTo] = useState('')
   const [weight, setWeight] = useState('')
+  const [tutorial, setTutorial] = useState<TutorialProgress>()
+  const [tutorialBusy, setTutorialBusy] = useState(false)
+  const destinationInput = useRef<HTMLSelectElement>(null)
+  const weightInput = useRef<HTMLInputElement>(null)
+  const suggestedEdge = useRef('')
+  const tutorialButton = useRef<HTMLButtonElement>(null)
   const file = useRef<HTMLInputElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const inspector = useRef<HTMLDivElement>(null)
@@ -111,6 +119,8 @@ function App() {
   const ready = view?.canRun && !fatal
   const selectedNode = net?.neurons.find(node => node.id === neuronId)
   const selectedEdge = net?.edges.find(link => link.id === edgeId)
+  const tutorialEdge = tutorial?.step === 'compare'
+    ? net?.edges.find(link => link.id === connectionId(tutorial.from, tutorial.to)) : undefined
   const shownInput = pinned?.input ?? input
   const currentTraining = training?.skill === skill ? training : undefined
   const running = !!training?.running
@@ -144,7 +154,12 @@ function App() {
     return () => { cancelAnimationFrame(frame); inferVersion.current++ }
   }, [net, ready, report, send, shownInput, skill])
 
-  useEffect(() => { setWeight(selectedEdge ? String(Number(selectedEdge.weight.toFixed(6))) : '') }, [selectedEdge?.id, selectedEdge?.weight])
+  useEffect(() => {
+    if (selectedEdge && suggestedEdge.current === selectedEdge.id) {
+      suggestedEdge.current = ''
+      setWeight(String(PARAM_LIMIT))
+    } else setWeight(selectedEdge ? String(Number(selectedEdge.weight.toFixed(6))) : '')
+  }, [selectedEdge?.id, selectedEdge?.weight])
   useEffect(() => {
     if (dialog.current && (settings || help) && !dialog.current.open) dialog.current.showModal()
     if (dialog.current?.open && !settings && !help) dialog.current.close()
@@ -203,12 +218,82 @@ function App() {
     if (window.matchMedia('(max-width: 850px)').matches) inspector.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
+  async function startTutorial() {
+    if (!activeId || tutorialBusy || running || teaching) return
+    setTutorialBusy(true)
+    setNotice('')
+    try {
+      await send<'tutorial'>({ type: 'tutorial' })
+      switchSkill('drawing')
+      setTutorial({ originalId: activeId, originalSkill: skill, step: 'teach' })
+    } catch (error) { report(message(error)) }
+    finally { setTutorialBusy(false) }
+  }
+
+  async function exitTutorial() {
+    if (!tutorial || tutorialBusy) return
+    setTutorialBusy(true)
+    try {
+      await send<'open'>({ type: 'open', id: tutorial.originalId })
+      switchSkill(tutorial.originalSkill)
+      setTutorial(undefined)
+      setNotice('')
+      requestAnimationFrame(() => tutorialButton.current?.focus())
+    } catch (error) { report(message(error)) }
+    finally { setTutorialBusy(false) }
+  }
+
+  function prepareTutorialConnection() {
+    if (!tutorial || tutorial.step === 'teach') return
+    setTutorial({ ...tutorial, step: 'rewire' })
+    setPinned({ input: tutorial.sample.x, scores: tutorial.before.scores })
+    setPrediction(tutorial.before)
+    setLayer(0)
+    setPage(Math.floor(counts[0].findIndex(node => node.id === tutorial.from) / PAGE))
+    setNeuronId(tutorial.from)
+    setEdgeId('')
+    setConnectFrom(tutorial.from)
+    setConnectTo(tutorial.to)
+    requestAnimationFrame(() => destinationInput.current?.focus())
+  }
+
+  function suggestTutorialWeight() {
+    if (!tutorialEdge) return
+    if (edgeId === tutorialEdge.id) setWeight(String(PARAM_LIMIT))
+    else {
+      suggestedEdge.current = tutorialEdge.id
+      chooseEdge(tutorialEdge.id)
+    }
+    requestAnimationFrame(() => weightInput.current?.focus())
+  }
+
+  async function connectSelected() {
+    await send<'edit'>({ type: 'edit', skill, edit: { type: 'connect', from: connectFrom, to: connectTo } })
+    setConnectFrom('')
+    setConnectTo('')
+    if (tutorial?.step === 'rewire' && connectFrom === tutorial.from && connectTo === tutorial.to) {
+      setLayer(2)
+      setPage(Math.floor(counts[2].findIndex(node => node.id === connectTo) / PAGE))
+      setNeuronId(connectTo)
+      setEdgeId(connectionId(connectFrom, connectTo))
+      setTutorial({ ...tutorial, step: 'compare' })
+    }
+  }
+
   async function teach(sample: Sample) {
     if (running || teaching) { report('Pause the current training session before teaching a correction.'); return }
+    if (tutorial?.step === 'teach' && sample.y < 3) { report('Add and select a new label to finish this step.'); return }
     setTeaching(true)
     try {
       await send<'sample'>({ type: 'sample', skill, sample })
       await send<'train'>({ type: 'train', skill, batches: 32, focus: sample })
+      if (tutorial?.step === 'teach') {
+        const before = await send<'predict'>({ type: 'predict', skill, input: sample.x })
+        const first = winner(before.scores)
+        const runnerUp = winner(before.scores.map((value, index) => index === first ? -1 : value))
+        setTutorial({ ...tutorial, step: 'rewire', sample, before, from: 'i' + winner(sample.x), to: 'o' + runnerUp })
+        setNotice('')
+      }
     } catch (error) { report(message(error)) }
     finally { setTeaching(false) }
   }
@@ -267,7 +352,7 @@ function App() {
         <div className="top-actions">
           <span className="save-state" role="status"><span className={view?.saved ? 'status-dot' : 'status-dot pending'} />{view?.saved ? 'Saved on this device' : view ? 'Session only' : 'Starting'}</span>
           <button className="icon-button" title="How to use AI Brain" aria-label="How to use AI Brain" onClick={() => setHelp(true)}><CircleHelp size={19} /></button>
-          <button className="secondary settings-button" disabled={!view} onClick={() => setSettings(true)}><Settings2 size={17} /><span>Brain settings</span></button>
+          <button className="secondary settings-button" disabled={!view || !!tutorial || tutorialBusy} onClick={() => setSettings(true)}><Settings2 size={17} /><span>Brain settings</span></button>
         </div>
       </div>
     </header>
@@ -279,19 +364,27 @@ function App() {
           <h1>AI Brain <span aria-hidden="true">.</span></h1>
           <p>Teach a neural network, trace its decisions, and rewire it yourself.</p>
         </div>
-        {view && <div className="device-readout"><Activity size={17} /><div><strong>{view.capacity.toLocaleString()} neurons</strong><span>Device capacity per skill</span></div></div>}
+        {view && <div className="intro-tools">
+          {!tutorial && <button ref={tutorialButton} className="secondary tutorial-launch" disabled={!!fatal || running || teaching || tutorialBusy}
+            onClick={() => void startTutorial()}><BookOpen size={16} /> {tutorialBusy ? 'Preparing…' : 'Quick tutorial'}</button>}
+          <div className="device-readout"><Activity size={17} /><div><strong>{view.capacity.toLocaleString()} neurons</strong><span>Device capacity per skill</span></div></div>
+        </div>}
       </section>
 
       <nav className="work-tabs" aria-label="Learning workspaces">
         {SKILLS.map(key => {
           const Icon = COPY[key].icon
-          return <button aria-current={skill === key ? 'page' : undefined} disabled={!ready} key={key} onClick={() => switchSkill(key)}>
+          return <button aria-current={skill === key ? 'page' : undefined} disabled={!ready || tutorialBusy || (!!tutorial && key !== 'drawing')} key={key} onClick={() => switchSkill(key)}>
             <Icon size={19} /><span>{COPY[key].tab}</span>
           </button>
         })}
       </nav>
 
       {notice && <div className="notice" role="status">{notice}<button aria-label="Dismiss message" onClick={() => setNotice('')}><X size={17} /></button></div>}
+      {tutorial && net && !fatal && <Tutorial progress={tutorial} busy={teaching || tutorialBusy}
+        labels={net.labels} prediction={prediction} connected={!!tutorialEdge}
+        edited={!!tutorialEdge && tutorialEdge.weight !== DEFAULT_CONNECTION_WEIGHT}
+        onPin={prepareTutorialConnection} onWeight={suggestTutorialWeight} onExit={() => void exitTutorial()} />}
       {fatal ? <section className="panel empty"><h2>Brain unavailable</h2><p>{fatal}</p><button className="primary" onClick={() => location.reload()}>Reload</button></section>
         : !view || !net ? <section className="panel empty" aria-live="polite"><Activity size={28} /><h2>{calibration ? 'Sizing your brain' : 'Loading the starter'}</h2>
           {calibration && <><p>Testing {calibration.toLocaleString()} hidden neurons on this device.</p>
@@ -307,7 +400,7 @@ function App() {
               <h2>{COPY[skill].heading}</h2><p>{COPY[skill].instructions}</p>
             </div></div>
             <div className="lesson-body" key={activeId + skill}>
-              {skill === 'drawing' && <Drawing net={net} setInput={setInput} send={send} report={report} teach={teach} />}
+              {skill === 'drawing' && <Drawing net={net} setInput={setInput} send={send} report={report} teach={teach} showTutorialSample={tutorial?.step === 'teach'} lockTeaching={!!tutorial && tutorial.step !== 'teach'} />}
               {skill === 'numeric' && <Numeric net={net} setInput={setInput} send={send} report={report} />}
               {skill === 'agent' && <Agent net={net} setInput={setInput} send={send} report={report} />}
               <Scores labels={net.labels} result={prediction} pinned={pinned?.scores} />
@@ -319,7 +412,7 @@ function App() {
                 <div className="panel-heading"><div className="section-icon"><NetworkIcon size={18} /></div>
                   <div><h2 id="network-title">Neural network</h2><p>Inspect the connections behind the prediction.</p></div>
                 </div>
-                <button className="secondary guide-button" disabled={!prediction} onClick={guide}><BookOpen size={15} /> Guided edit</button>
+                <button className="secondary guide-button" disabled={!prediction || !!tutorial} onClick={guide}><BookOpen size={15} /> Guided edit</button>
               </div>
               <div className="canvas-shell">
                 <div className="canvas-top"><span><span className="status-dot" />{layer === null ? 'Network overview' : LAYER_NAMES[layer] + ' detail'}</span>
@@ -386,12 +479,11 @@ function App() {
                 {connectFrom && <form className="connect-form" onSubmit={async event => {
                   event.preventDefault()
                   try {
-                    await send<'edit'>({ type: 'edit', skill, edit: { type: 'connect', from: connectFrom, to: connectTo } })
-                    setConnectFrom(''); setConnectTo('')
+                    await connectSelected()
                   } catch (error) { report(message(error)) }
                 }}>
                   <label className="field-label">Destination for {connectFrom}
-                    <select value={connectTo} onChange={event => setConnectTo(event.target.value)}><option value="">Select a destination</option>
+                    <select ref={destinationInput} value={connectTo} onChange={event => setConnectTo(event.target.value)}><option value="">Select a destination</option>
                       {net.neurons.filter(node => node.layer > (net.neurons.find(item => item.id === connectFrom)?.layer ?? 2))
                         .map(node => <option value={node.id} key={node.id}>{labelNeuron(net, node)}</option>)}</select>
                   </label>
@@ -404,10 +496,10 @@ function App() {
                     if (weight.trim()) void edit({ type: 'weight', id: selectedEdge.id, value: Number(weight) })
                   }}>
                     <label className="field-label">Weight
-                      <input type="number" step="any" min={-PARAM_LIMIT} max={PARAM_LIMIT} value={weight} onChange={event => setWeight(event.target.value)} required />
+                      <input ref={weightInput} type="number" step="any" min={-PARAM_LIMIT} max={PARAM_LIMIT} value={weight} onChange={event => setWeight(event.target.value)} required />
                     </label>
                     <button className="primary">Apply</button>
-                    <button className="secondary" type="button" disabled={!prediction} onClick={compare}>{pinned ? 'Clear comparison' : 'Compare'}</button>
+                    <button className="secondary" type="button" disabled={!prediction || !!tutorial} onClick={compare}>{pinned ? 'Clear comparison' : 'Compare'}</button>
                   </form>
                   <div className="form-line">
                     <button className="secondary" onClick={() => void edit({ type: 'freeze', id: selectedEdge.id })}>
@@ -430,7 +522,7 @@ function App() {
             </div></div>
             <div className="training-actions">
               {running ? <button className="primary" onClick={() => void perform({ type: 'stop' })}><Pause size={16} /> Pause</button>
-                : <button className="primary" disabled={!sampleCount || teaching} onClick={() => void perform({
+                : <button className="primary" disabled={!sampleCount || teaching || !!tutorial} onClick={() => void perform({
                   type: 'train', skill, batches: skill === 'numeric' ? 200 : 100,
                 })}><Play size={15} /> Train brain</button>}
             </div>
