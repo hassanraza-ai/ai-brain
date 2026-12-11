@@ -17,7 +17,7 @@ Select **Tutorials** on the home screen to choose a walkthrough. Each uses a 32-
 - **Numeric patterns** starts with XOR. Select **Untrained XOR** to teach it from scratch, or import a UTF-8 CSV with a header, finite numeric inputs, and 2–16 categorical labels. The app keeps available examples from each class for training and holds out a portion for evaluation.
 - **Agent playground** learns from demonstrations. Use the arrow buttons or focus the grid and press an arrow key. Valid moves become examples when recording is enabled. Pin a baseline, teach and train, then run the same map to compare goal completion, steps, and collisions.
 
-Select a layer to inspect its neurons. Use **Guided edit** to pin a prediction and select a contributing weight. Change the weight and select **Apply** to see how it affects the pinned input. The inspector also supports freezing, deleting, and drawing forward connections. **Undo edit** restores the previous graph and weights.
+Click a neuron to inspect its activation or click a wire to edit, freeze, or delete it. Drag a plus handle to a destination, or tap the plus and then a highlighted neuron, to add a forward connection. Use **Overview** for a layer summary. **Guided edit** pins a prediction and selects a contributing weight. **Undo edit** restores the previous graph and weights.
 
 ## Local brains and capacity
 

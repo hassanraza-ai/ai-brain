@@ -58,13 +58,15 @@ function App() {
   const [input, setInput] = useState<number[]>([])
   const [prediction, setPrediction] = useState<Prediction>()
   const [pinned, setPinned] = useState<{ input: number[]; scores: number[] }>()
-  const [layer, setLayer] = useState<number | null>(null)
+  const [layer, setLayer] = useState<number | null>(1)
   const [page, setPage] = useState(0)
   const [neuronId, setNeuronId] = useState('')
   const [edgeId, setEdgeId] = useState('')
   const [connectFrom, setConnectFrom] = useState('')
   const [connectTo, setConnectTo] = useState('')
+  const [linkFrom, setLinkFrom] = useState('')
   const [weight, setWeight] = useState('')
+  const [focusWeightRequested, setFocusWeightRequested] = useState(false)
   const [tutorial, setTutorial] = useState<TutorialSession>()
   const [tutorialBusy, setTutorialBusy] = useState(false)
   const destinationInput = useRef<HTMLSelectElement>(null)
@@ -73,7 +75,6 @@ function App() {
   const tutorialButton = useRef<HTMLButtonElement>(null)
   const file = useRef<HTMLInputElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
-  const inspector = useRef<HTMLDivElement>(null)
   const inferVersion = useRef(0)
 
   const send = useCallback((cmd: Command) => new Promise<unknown>((resolve, reject) => {
@@ -121,6 +122,7 @@ function App() {
   const net = view?.brain.networks[skill]
   const activeId = view?.active.id
   const ready = view?.canRun && !fatal
+  const linkSource = linkFrom ? net?.neurons.find(node => node.id === linkFrom) : undefined
   const selectedNode = net?.neurons.find(node => node.id === neuronId)
   const selectedEdge = net?.edges.find(link => link.id === edgeId)
   const agentTutorial = tutorial?.step === 'agent'
@@ -138,10 +140,11 @@ function App() {
   const incoming = useMemo(() => net?.edges.filter(link => link.to === neuronId).map(link => ({
     link, contribution: link.weight * (prediction?.activations[link.from] ?? 0),
   })).sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution)) ?? [], [net, neuronId, prediction])
+  const pageCount = layer === null ? 1 : Math.max(1, Math.ceil(counts[layer]?.length / PAGE) || 1)
   const outgoing = useMemo(() => net?.edges.filter(link => link.from === neuronId) ?? [], [net, neuronId])
 
   function clearSelection() {
-    setLayer(null); setPage(0); setNeuronId(''); setEdgeId(''); setConnectFrom(''); setConnectTo(''); setPinned(undefined)
+    setLayer(1); setPage(0); setNeuronId(''); setEdgeId(''); setConnectFrom(''); setConnectTo(''); setLinkFrom(''); setPinned(undefined); setFocusWeightRequested(false)
   }
 
   useEffect(() => {
@@ -149,6 +152,10 @@ function App() {
     setTraining(undefined)
     setPrediction(undefined)
   }, [activeId])
+
+  useEffect(() => {
+    if (page >= pageCount) setPage(pageCount - 1)
+  }, [page, pageCount])
 
   useEffect(() => {
     const version = ++inferVersion.current
@@ -169,6 +176,13 @@ function App() {
     } else setWeight(selectedEdge ? String(Number(selectedEdge.weight.toFixed(6))) : '')
   }, [selectedEdge?.id, selectedEdge?.weight])
   useEffect(() => {
+    if (!focusWeightRequested || !selectedEdge || !weightInput.current) return
+    weightInput.current.focus({ preventScroll: true })
+    weightInput.current.scrollIntoView({ block: 'nearest' })
+    setFocusWeightRequested(false)
+  }, [focusWeightRequested, selectedEdge?.id])
+
+  useEffect(() => {
     if (openDialog && dialog.current && !dialog.current.open) dialog.current.showModal()
     if (!openDialog && dialog.current?.open) dialog.current.close()
   }, [openDialog])
@@ -181,6 +195,7 @@ function App() {
 
   function showLayer(next: number | null) {
     setLayer(next); setPage(0); setNeuronId(''); setEdgeId('')
+    if (next === null) setLinkFrom('')
   }
 
   function chooseNeuron(id: string) {
@@ -199,6 +214,9 @@ function App() {
   function chooseEdge(id: string) {
     const link = net?.edges.find(item => item.id === id)
     if (!link) return
+    setConnectFrom('')
+    setConnectTo('')
+    setLinkFrom('')
     const to = net!.neurons.find(node => node.id === link.to)!
     setLayer(to.layer)
     setPage(Math.floor(counts[to.layer].findIndex(node => node.id === to.id) / PAGE))
@@ -207,6 +225,33 @@ function App() {
   }
 
   function edit(change: Edit) { return perform({ type: 'edit', skill, edit: change }) }
+
+  function selectGraphEdge(id: string) {
+    if (!id) return
+    chooseEdge(id)
+    if (!trainingTutorial) setFocusWeightRequested(true)
+  }
+
+  async function addGraphNeuron() {
+    try {
+      const id = await send<'edit'>({ type: 'edit', skill, edit: { type: 'addNeuron' } })
+      if (!id) return
+      setLinkFrom('')
+      setConnectFrom('')
+      setConnectTo('')
+      setLayer(1)
+      setPage(Math.floor(counts[1].length / PAGE))
+      setNeuronId(id)
+      setEdgeId('')
+    } catch (error) { report(message(error)) }
+  }
+
+  async function connectGraph(from: string, to: string) {
+    try {
+      await connectNodes(from, to)
+      setFocusWeightRequested(true)
+    } catch (error) { report(message(error)) }
+  }
 
   function compare() {
     if (pinned) { setPinned(undefined); return }
@@ -223,7 +268,7 @@ function App() {
     if (!pinned) compare()
     chooseEdge(link.id)
     report('The original prediction is pinned. Change the selected weight and apply it to see the difference.')
-    if (window.matchMedia('(max-width: 850px)').matches) inspector.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    setFocusWeightRequested(true)
   }
 
   async function startTutorial(lesson: Skill) {
@@ -273,19 +318,21 @@ function App() {
       suggestedEdge.current = tutorialEdge.id
       chooseEdge(tutorialEdge.id)
     }
-    requestAnimationFrame(() => weightInput.current?.focus())
+    setFocusWeightRequested(true)
   }
 
-  async function connectSelected() {
-    await send<'edit'>({ type: 'edit', skill, edit: { type: 'connect', from: connectFrom, to: connectTo } })
+  async function connectNodes(from: string, to: string) {
+    await send<'edit'>({ type: 'edit', skill, edit: { type: 'connect', from, to } })
     setConnectFrom('')
     setConnectTo('')
-    if (tutorial?.step === 'rewire' && connectFrom === tutorial.from && connectTo === tutorial.to) {
-      setLayer(2)
-      setPage(Math.floor(counts[2].findIndex(node => node.id === connectTo) / PAGE))
-      setNeuronId(connectTo)
-      setEdgeId(connectionId(connectFrom, connectTo))
-      setTutorial({ ...tutorial, step: 'compare' })
+    setLinkFrom('')
+    const target = net!.neurons.find(node => node.id === to)!
+    setLayer(target.layer)
+    setPage(Math.floor(counts[target.layer].findIndex(node => node.id === to) / PAGE))
+    setNeuronId(to)
+    setEdgeId(connectionId(from, to))
+    if (drawingTutorial?.step === 'rewire' && from === drawingTutorial.from && to === drawingTutorial.to) {
+      setTutorial({ ...drawingTutorial, step: 'compare' })
     }
   }
 
@@ -425,15 +472,18 @@ function App() {
             <section className="panel network-panel" aria-labelledby="network-title">
               <div className="network-heading">
                 <div className="panel-heading"><div className="section-icon"><NetworkIcon size={18} /></div>
-                  <div><h2 id="network-title">Neural network</h2><p>Inspect the connections behind the prediction.</p></div>
+                  <div><h2 id="network-title">Neural network</h2><p>Click a neuron or wire to edit it. Tap or drag a plus handle to connect.</p></div>
                 </div>
                 <button className="secondary guide-button" disabled={!prediction || !!tutorial} onClick={guide}><BookOpen size={15} /> Guided edit</button>
               </div>
               <div className="canvas-shell">
                 <div className="canvas-top"><span><span className="status-dot" />{layer === null ? 'Network overview' : LAYER_NAMES[layer] + ' detail'}</span>
-                  <span>{net.edges.length.toLocaleString()} connections</span></div>
+                  <span><span className="graph-count">{net.edges.length.toLocaleString()}</span> connections</span></div>
                 <Graph net={net} prediction={prediction} neuron={neuronId} edge={edgeId} layer={layer} page={page}
-                  setLayer={showLayer} chooseNeuron={chooseNeuron} chooseEdge={chooseEdge} />
+                  setLayer={showLayer} chooseNeuron={chooseNeuron} chooseEdge={selectGraphEdge}
+                  editable={!trainingTutorial && !drawingTutorial} linkFrom={linkSource?.id ?? ''} setLinkFrom={id => {
+                    setConnectFrom(''); setConnectTo(''); setLinkFrom(id)
+                  }} connect={(from, to) => void connectGraph(from, to)} />
                 <div className="canvas-bottom">
                   <div className="layers" aria-label="Network layers">
                     <button aria-pressed={layer === null} onClick={() => showLayer(null)}>Overview</button>
@@ -442,59 +492,40 @@ function App() {
                   <span className="canvas-caption"><span className="orange-dot" /> {countHidden(net).toLocaleString()} hidden</span>
                 </div>
               </div>
+              {linkSource && <div className="graph-status" role="status">
+                <span>Connecting from <strong>{labelNeuron(net, linkSource)}</strong>. Select a highlighted destination.</span>
+                <button type="button" className="quiet-button" onClick={() => setLinkFrom('')}>Cancel connection</button>
+              </div>}
               <div className="network-footer">
                 <div className="form-line">
-                  <button className="secondary" disabled={trainingTutorial} onClick={() => void edit({ type: 'addNeuron' })}><Plus size={15} /> Add neuron</button>
+                  <button className="secondary" disabled={trainingTutorial} onClick={() => void addGraphNeuron()}><Plus size={15} /> Add neuron</button>
                   <button className="secondary" disabled={!view.undo[skill] || trainingTutorial} onClick={() => {
                     void perform({ type: 'undo', skill }); setEdgeId('')
                   }}><Undo2 size={15} /> Undo edit</button>
                 </div>
-                <span className="micro">{net.inputs.length} inputs · {net.labels.length} outputs</span>
+                {layer !== null ? <div className="pager" aria-label={LAYER_NAMES[layer] + ' pages'}>
+                  <button aria-label="Previous neurons" className="icon-button" disabled={page === 0} onClick={() => setPage(page - 1)}><ChevronLeft size={17} /></button>
+                  <span>{page + 1}/{pageCount}</span>
+                  <button aria-label="Next neurons" className="icon-button" disabled={page + 1 >= pageCount} onClick={() => setPage(page + 1)}><ChevronRight size={17} /></button>
+                </div> : <span className="micro">{net.inputs.length} inputs · {net.labels.length} outputs</span>}
               </div>
-            </section>
-
-            <section className="panel inspect-panel" ref={inspector}>
-              <div className="panel-heading"><div className="section-icon"><SlidersHorizontal size={17} /></div><div>
-                <h2>Inspector</h2><p>{selectedEdge ? selectedEdge.from + ' → ' + selectedEdge.to
-                  : selectedNode ? labelNeuron(net, selectedNode) : 'Select a layer to inspect individual neurons.'}</p>
-              </div></div>
-              {layer !== null && <div className="inspect-body">
-                <div className="neuron-picker">
-                  <label className="field-label">Neuron
-                    <select value={selectedNode?.id ?? ''} onChange={event => chooseNeuron(event.target.value)}>
-                      <option value="">Choose a neuron</option>
-                      {counts[layer].map(node => <option value={node.id} key={node.id}>{labelNeuron(net, node)} · {node.id.slice(0, 13)}</option>)}
-                    </select>
-                  </label>
-                  <div className="pager"><button aria-label="Previous neurons" className="icon-button" disabled={page === 0} onClick={() => setPage(page - 1)}><ChevronLeft size={17} /></button>
-                    <span>{page + 1}/{Math.max(1, Math.ceil(counts[layer].length / PAGE))}</span>
-                    <button aria-label="Next neurons" className="icon-button" disabled={(page + 1) * PAGE >= counts[layer].length} onClick={() => setPage(page + 1)}><ChevronRight size={17} /></button></div>
-                </div>
-                {selectedNode && <div className="neuron-details">
+              {(selectedNode || connectFrom) && <div className="graph-edit-panel" role="region" aria-label="Graph editor">
+                {selectedEdge ? <strong>{selectedEdge.from} → {selectedEdge.to}</strong>
+                  : selectedNode && <strong>{labelNeuron(net, selectedNode)}</strong>}
+                {selectedNode && !selectedEdge &&
                   <div className="form-line">
                     <span className="metric-chip">Activation {prediction?.activations[neuronId]?.toFixed(3) ?? '—'}</span>
                     {selectedNode.layer < 2 && !trainingTutorial && <button className="secondary" onClick={() => {
-                      setConnectFrom(selectedNode.id); setConnectTo('')
+                      setLinkFrom(''); setConnectFrom(selectedNode.id); setConnectTo('')
                     }}><Cable size={15} /> Connect from here</button>}
                     {selectedNode.layer === 1 && !trainingTutorial && <button className="quiet-button" onClick={() => {
                       void edit({ type: 'removeNeuron', id: selectedNode.id }); setNeuronId(''); setEdgeId('')
                     }}>Remove neuron</button>}
-                  </div>
-                  {incoming.length > 0 && <details open={!selectedEdge}><summary>Incoming contributions · {incoming.length}</summary>
-                    <div className="connection-list">
-                      {incoming.map(({ link, contribution }) => <button key={link.id} onClick={() => chooseEdge(link.id)} aria-pressed={link.id === edgeId}>
-                        <span>{link.from} → {link.to}</span><span>{signed(contribution)}</span>
-                      </button>)}
-                    </div></details>}
-                  {outgoing.length > 0 && <label className="field-label">Outgoing connection
-                    <select value="" onChange={event => chooseEdge(event.target.value)}><option value="">Choose a connection</option>
-                      {outgoing.map(link => <option value={link.id} key={link.id}>{link.from} → {link.to}</option>)}</select>
-                  </label>}
-                </div>}
+                  </div>}
                 {connectFrom && <form className="connect-form" onSubmit={async event => {
                   event.preventDefault()
                   try {
-                    await connectSelected()
+                    await connectNodes(connectFrom, connectTo)
                   } catch (error) { report(message(error)) }
                 }}>
                   <label className="field-label">Destination for {connectFrom}
@@ -526,6 +557,35 @@ function App() {
                     }}>Delete connection</button>
                     <span className="micro">Contribution {signed(selectedEdge.weight * (prediction?.activations[selectedEdge.from] ?? 0))}</span>
                   </div>
+                </div>}
+              </div>}
+            </section>
+
+            <section className="panel inspect-panel">
+              <div className="panel-heading"><div className="section-icon"><SlidersHorizontal size={17} /></div><div>
+                <h2>Inspector</h2><p>{selectedEdge ? selectedEdge.from + ' → ' + selectedEdge.to
+                  : selectedNode ? labelNeuron(net, selectedNode) : 'Select a neuron to trace its connections.'}</p>
+              </div></div>
+              {layer !== null && <div className="inspect-body">
+                <div className="neuron-picker">
+                  <label className="field-label">Neuron
+                    <select value={selectedNode?.id ?? ''} onChange={event => chooseNeuron(event.target.value)}>
+                      <option value="">Choose a neuron</option>
+                      {counts[layer].map(node => <option value={node.id} key={node.id}>{labelNeuron(net, node)} · {node.id.slice(0, 13)}</option>)}
+                    </select>
+                  </label>
+                </div>
+                {selectedNode && <div className="neuron-details">
+                  {incoming.length > 0 && <details open={!selectedEdge}><summary>Incoming contributions · {incoming.length}</summary>
+                    <div className="connection-list">
+                      {incoming.map(({ link, contribution }) => <button key={link.id} onClick={() => selectGraphEdge(link.id)} aria-pressed={link.id === edgeId}>
+                        <span>{link.from} → {link.to}</span><span>{signed(contribution)}</span>
+                      </button>)}
+                    </div></details>}
+                  {outgoing.length > 0 && <label className="field-label">Outgoing connection
+                    <select value="" onChange={event => selectGraphEdge(event.target.value)}><option value="">Choose a connection</option>
+                      {outgoing.map(link => <option value={link.id} key={link.id}>{link.from} → {link.to}</option>)}</select>
+                  </label>}
                 </div>}
               </div>}
             </section>
@@ -577,8 +637,8 @@ function App() {
         })}
       </ul>}
       {openDialog === 'help' && <div className="help-body"><p><strong>Teach.</strong> Draw and label an example, import a numeric dataset, or record moves in the agent grid.</p>
-        <p><strong>Inspect.</strong> Open a graph layer and select a neuron to see its activation and incoming contributions.</p>
-        <p><strong>Rewire.</strong> Pin a prediction with Guided edit or Compare, then change a weight. Add forward connections from the inspector.</p>
+        <p><strong>Inspect.</strong> Click a neuron to see its activation. The inspector lists its incoming contributions.</p>
+        <p><strong>Rewire.</strong> Tap or drag a neuron’s plus handle to add a forward connection. Click a wire to change its weight or pin a prediction.</p>
         <p><strong>Save.</strong> Your browser keeps checkpoints. Export a brain file from the settings to take it to another device.</p></div>}
       {openDialog === 'settings' && prefs}
     </dialog>

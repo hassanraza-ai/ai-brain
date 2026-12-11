@@ -276,6 +276,7 @@ async function handle(cmd: Command): Promise<unknown> {
     brain.networks[skill] = next
   }
   await saveChanged(skill)
+  if (cmd.type === 'edit' && cmd.edit.type === 'addNeuron') return net.neurons.at(-1)?.id
 }
 
 let edits = Promise.resolve()

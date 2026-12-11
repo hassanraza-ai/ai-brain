@@ -40,4 +40,4 @@ export type Event =
   | { event: 'calibrated'; tier: Tier; results: Measurement[] }
   | { event: 'notice'; message: string }
 export type Reply = { id: number; data?: unknown; error?: string }
-export type Result = { tutorial: Slot; predict: Prediction; simulate: Run; export: Brain }
+export type Result = { edit: string | undefined; tutorial: Slot; predict: Prediction; simulate: Run; export: Brain }

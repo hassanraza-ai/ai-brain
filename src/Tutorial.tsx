@@ -30,7 +30,7 @@ export function Tutorial({ progress, busy, labels, prediction, connected, edited
   return <TutorialFrame step={step} title={title} busy={busy} onExit={onExit}>
     {step === 1 && <p>Draw a new shape or use <strong>Load zigzag</strong> below. Enter a new label, click <strong>+</strong>,
       then select <strong>Teach example</strong>.</p>}
-    {step === 2 && <p>Pin the scores for the drawing you just taught. Then click <strong>Connect</strong> in the Inspector to
+    {step === 2 && <p>Pin the scores for the drawing you just taught. Then click <strong>Connect</strong> below the graph to
       send a pixel directly to the <strong>{labels[output]}</strong> output.</p>}
     {step === 3 && <p>{connected
       ? <>Set the new connection’s weight to <strong>{PARAM_LIMIT}</strong> and click <strong>Apply</strong>. The drawing stays pinned while the scores update.</>

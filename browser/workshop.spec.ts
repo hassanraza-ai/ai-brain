@@ -59,7 +59,7 @@ test('desktop teaches drawing, edits the real graph, undoes, and reloads checkpo
   expect(errors).toEqual([])
 })
 
-test('touch layout selects a graph layer, records a move, and replays the starter', async ({ browser }) => {
+test('touch layout edits the graph, records a move, and replays the starter', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, baseURL:
     process.env.AI_BRAIN_URL || 'http://localhost:4173/' })
   try {
@@ -68,11 +68,11 @@ test('touch layout selects a graph layer, records a move, and replays the starte
     await expect(page.locator('.canvas-caption')).toHaveText('128 hidden')
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
     if (process.env.AI_BRAIN_SCREENSHOTS) await page.screenshot({ path: '/tmp/ai-brain-mobile.png', fullPage: true })
-    const canvas = page.getByRole('img', { name: /Neural network/ })
-    await canvas.scrollIntoViewIfNeeded()
-    const box = (await canvas.boundingBox())!
-    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height * 0.52)
-    await expect(page.getByText('Hidden detail')).toBeVisible()
+    await page.getByRole('button', { name: 'Select Neuron 0', exact: true }).tap()
+    await expect(page.getByRole('region', { name: 'Graph editor' })).toContainText('Activation')
+    await page.getByRole('button', { name: 'Connect from Pixel 1', exact: true }).tap()
+    await page.getByRole('button', { name: 'Connect to Circle', exact: true }).tap()
+    await expect(page.getByRole('spinbutton', { name: 'Weight' })).toHaveValue('0.25')
     await page.getByRole('button', { name: 'Agent playground' }).tap()
     await page.getByRole('button', { name: 'Right', exact: true }).tap()
     await expect(page.getByText('1,966 training examples', { exact: false })).toBeVisible()
@@ -320,4 +320,50 @@ test('the home Tutorials button offers all lessons and restores the original wor
     await expect(page.locator('.canvas-caption')).toHaveText('128 hidden')
     await expect(launcher).toBeFocused()
   }
+})
+
+test('graph handles drag a new wire and clicking it opens the inline editor', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await open(page)
+  await page.getByRole('button', { name: 'Numeric patterns', exact: true }).click()
+  await expect(page.getByText('128 connections')).toBeVisible()
+  const center = async (button: string) => {
+    const target = page.getByRole('button', { name: button, exact: true })
+    await target.scrollIntoViewIfNeeded()
+    const box = (await target.boundingBox())!
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  }
+  const port = await center('Connect from Input A')
+  const output = await center('Select True')
+  await page.mouse.move(port.x, port.y)
+  await page.mouse.down()
+  await page.mouse.move(output.x, output.y, { steps: 14 })
+  await page.mouse.up()
+  await expect(page.getByText('129 connections')).toBeVisible()
+  const graphEditor = page.getByRole('region', { name: 'Graph editor' })
+  await expect(graphEditor).toContainText('i0 → o1')
+  await expect(graphEditor.getByRole('spinbutton', { name: 'Weight' })).toBeFocused()
+  await graphEditor.getByRole('spinbutton', { name: 'Weight' }).fill('4')
+  await graphEditor.getByRole('spinbutton', { name: 'Weight' }).press('Enter')
+  await expect(graphEditor.getByRole('spinbutton', { name: 'Weight' })).toHaveValue('4')
+
+  await page.getByRole('button', { name: 'Select Input A', exact: true }).click()
+  const source = await center('Select Input A')
+  const destination = await center('Select True')
+  const t = 0.34
+  const x = source.x + (destination.x - source.x) * (3 * t - 3 * t ** 2 + 2 * t ** 3) / 2
+  const y = source.y + (destination.y - source.y) * t ** 2 * (3 - 2 * t)
+  await page.mouse.click(x, y)
+  await expect(graphEditor).toContainText('i0 → o1')
+  await expect(graphEditor.getByRole('spinbutton', { name: 'Weight' })).toHaveValue('4')
+  await graphEditor.getByRole('button', { name: 'Freeze weight' }).click()
+  await expect(graphEditor.getByRole('button', { name: 'Unfreeze' })).toBeVisible()
+  await graphEditor.getByRole('button', { name: 'Delete connection' }).click()
+  await expect(page.getByText('128 connections')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Add neuron' }).click()
+  await expect(graphEditor.getByRole('button', { name: 'Remove neuron' })).toBeVisible()
+  await expect(page.locator('.canvas-caption')).toHaveText('33 hidden')
+  await graphEditor.getByRole('button', { name: 'Remove neuron' }).click()
+  await expect(page.locator('.canvas-caption')).toHaveText('32 hidden')
 })
