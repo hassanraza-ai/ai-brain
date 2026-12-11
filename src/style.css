@@ -255,3 +255,14 @@ dialog::backdrop { background: #14291db3; }
 .compact-tutorial .tutorial-exit { position: absolute; top: 8px; right: 8px; }
 .route-hint { margin-top: 6px; font-size: 13px; }
 .route-hint p { margin: 4px 0 0; }
+
+.csv-preview { margin-top: 8px; font-size: 13px; }
+.csv-preview pre {
+  max-height: 130px; overflow: auto; background: #edf2e8; border-radius: 6px; padding: 8px;
+  font: 12px/1.5 var(--mono); margin: 5px 0 0;
+}
+.tutorial-row { display: grid; gap: 6px; margin-top: 10px; }
+.tutorial-row dl { display: grid; gap: 4px; font-size: 13px; margin: 0; }
+.tutorial-row dl div { display: flex; justify-content: space-between; gap: 6px; }
+.tutorial-row dt { color: #47554a; }
+.tutorial-row dd { font-weight: 700; margin: 0; }

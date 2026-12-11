@@ -8,6 +8,8 @@ Select **Quick tutorial** to train a new shape, add a connection, and compare th
 
 In **Agent playground**, select **Agent tutorial** to watch an untrained run, drive the agent to the flag, and train it on your completed route. Compare and replay both runs on the same map. The finished model is available as **Agent tutorial practice** in Brain settings, and its map is **Tutorial route**.
 
+In **Numeric patterns**, select **Numeric tutorial** to load a sample greenhouse CSV and train a practice brain. Compare the predicted group and score for each held-out row and see overall accuracy before and after training. The trained model is available as **Numeric tutorial practice** in Brain settings.
+
 ## Workspaces
 
 - **Drawing** recognizes the starter shapes and learns new labels. Draw a shape, choose the correct label, and select **Teach example**. Training uses held-out synthetic shape variants to track recognition of the starter labels.

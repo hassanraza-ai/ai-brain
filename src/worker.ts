@@ -203,6 +203,10 @@ async function handle(cmd: Command): Promise<unknown> {
       practice.networks.agent = createTutorialAgent()
       return createSlot(practice, 'Agent tutorial practice')
     }
+    if (cmd.skill === 'numeric') {
+      practice.networks.numeric = { ...createXor(32), examples: [] }
+      return createSlot(practice, 'Numeric tutorial practice')
+    }
     return createSlot(practice, 'Tutorial practice')
   }
   if (cmd.type === 'new') {

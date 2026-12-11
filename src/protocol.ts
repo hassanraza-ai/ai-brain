@@ -8,7 +8,7 @@ export type Command =
   | { type: 'calibrate' }
   | { type: 'cancelCalibration' }
   | { type: 'new'; capacity: Tier }
-  | { type: 'tutorial'; skill: 'drawing' | 'agent' }
+  | { type: 'tutorial'; skill: Skill }
   | { type: 'open'; id: string }
   | { type: 'import'; data: unknown; name: string }
   | { type: 'export' }
