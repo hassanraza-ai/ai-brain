@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Activity, ArrowUpRight, Binary, BookOpen, BrainCircuit, Cable, Check, ChevronLeft, ChevronRight, CircleHelp, Download,
@@ -646,6 +646,7 @@ function App() {
           </section>
         </div>}
       <footer><span><Check size={14} /> Training data stays in this browser.</span>
+        {createElement('privacy-settings')}
         <a href="https://github.com/hassanraza-ai/ai-brain" target="_blank" rel="noreferrer"><GitBranch size={16} /> Source on GitHub <ArrowUpRight size={13} /></a></footer>
     </main>
 
